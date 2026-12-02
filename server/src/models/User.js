@@ -12,7 +12,7 @@ const userSchema = new mongoose.Schema(
     lastLogin: { type: Date },
     preferences: {
       alertThreshold: { type: Number, default: 2.5, min: 0.5, max: 5 },
-      simulationMode: { type: Boolean, default: true },
+      simulationMode: { type: Boolean, default: false },
       tickRate: { type: Number, default: 2000, min: 500 },
     },
   },

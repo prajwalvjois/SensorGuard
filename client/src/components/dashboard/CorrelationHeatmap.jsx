@@ -152,6 +152,7 @@ export default function CorrelationHeatmap() {
       </div>
 
       <div className="flex-1 p-6 flex items-center justify-center">
+        {!correlationMatrix && <p className="absolute text-sm text-slate-500">Awaiting five ESP32 samples</p>}
         <svg
           ref={svgRef}
           className="w-full h-full"

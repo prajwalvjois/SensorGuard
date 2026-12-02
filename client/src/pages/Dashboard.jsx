@@ -1,9 +1,7 @@
-import React, { useState } from 'react';
-import { motion } from 'framer-motion';
-import { Shield, Activity, AlertTriangle, Cpu, Clock, CheckCircle, Zap, ChevronDown, Thermometer, Repeat, Droplets, Sun, RefreshCw } from 'lucide-react';
+import { Shield, Cpu } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import useStore from '../store/useStore';
-import { triggerAttack } from '../hooks/useSocket';
+import { useTelemetryStatus } from '../hooks/useTelemetryStatus';
 import SensorCard from '../components/dashboard/SensorCard';
 import AnomalyGauge from '../components/dashboard/AnomalyGauge';
 import AttackLog from '../components/dashboard/AttackLog';
@@ -43,62 +41,25 @@ function MetricCard({ icon: Icon, label, value, sub, color = '#00e5ff', trend })
   );
 }
 
-// Active attack banner
-function AttackBanner({ attack }) {
-  if (!attack) return null;
-  const label = attack.type.replace(/_/g, ' ');
-  return (
-    <motion.div
-      className="flex items-center gap-3 px-4 py-3 rounded-xl mb-4 bg-rose-50 border border-rose-200 shadow-sm"
-      initial={{ opacity: 0, y: -10 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -10 }}
-    >
-      <div className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shadow-[0_0_8px_rgba(244,63,94,0.6)] flex-shrink-0" />
-      <div className="flex-1">
-        <span className="text-sm font-bold text-rose-600">
-          {label}
-        </span>
-        <span className="text-xs text-rose-500 ml-2">
-          {attack.sensor ? `on ${attack.sensor} sensor` : 'via MQTT channel'} — cross-correlation analysis running...
-        </span>
-      </div>
-      <span className="font-mono text-xs text-rose-400 font-semibold">
-        tick {attack.elapsed}/{attack.duration}
-      </span>
-    </motion.div>
-  );
-}
-
 export default function Dashboard() {
-  const [isDemoMenuOpen, setIsDemoMenuOpen] = useState(false);
-
+  const { isLive, label } = useTelemetryStatus();
   const {
     latestReading,
     sensorHistory,
     anomalyScore,
-    activeAttack,
     zScores,
     hmacStatus,
-    alerts,
-    stats,
-    isConnected,
     tickCount,
+    previewPacketWarning,
+    packetWarning,
   } = useStore();
 
   const sensors = latestReading?.sensors || {};
   const analysis = latestReading?.analysis || {};
 
-  // Determine which sensor is being spoofed
-  const spoofedSensor = activeAttack?.sensor || null;
-
   const lastUpdate = latestReading
     ? formatDistanceToNow(latestReading.timestamp, { addSuffix: true })
-    : 'Waiting...';
-
-  // System health: ok / degraded / critical
-  const systemHealth = anomalyScore > 70 ? 'CRITICAL' : anomalyScore > 40 ? 'DEGRADED' : 'OPERATIONAL';
-  const healthColor  = anomalyScore > 70 ? '#f43f5e' : anomalyScore > 40 ? '#f59e0b' : '#10b981';
+    : null;
 
   return (
     <div className="space-y-4 pb-8">
@@ -108,60 +69,21 @@ export default function Dashboard() {
           <h1 className="text-2xl font-black text-slate-800 tracking-tight">Executive Dashboard</h1>
           <p className="text-sm text-slate-500 font-medium">Live operational telemetry and threat heuristics</p>
         </div>
-        <div className="relative mt-4 md:mt-0 w-full md:w-auto">
-          <button 
-            onClick={() => setIsDemoMenuOpen(!isDemoMenuOpen)}
-            className="flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-lg shadow-md hover:shadow-lg transition-all font-semibold text-sm w-full md:w-auto"
-          >
-            <Zap size={16} className="fill-current text-indigo-200" />
-            Run Demo Attack
-            <ChevronDown size={16} className={`ml-1 opacity-80 transition-transform ${isDemoMenuOpen ? 'rotate-180' : ''}`} />
-          </button>
-          
-          {isDemoMenuOpen && (
-            <div className="absolute right-0 mt-2 w-56 bg-white/90 backdrop-blur-xl border border-slate-200 shadow-xl rounded-xl overflow-hidden z-50">
-              <ul className="flex flex-col">
-                <li 
-                  onClick={() => { triggerAttack('TEMPERATURE_SPOOF'); setIsDemoMenuOpen(false); }}
-                  className="flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-medium text-sm p-3 border-b border-slate-100 last:border-0 cursor-pointer transition-colors"
-                >
-                  <Thermometer size={16} className="text-orange-500" />
-                  Temp Spoof
-                </li>
-                <li 
-                  onClick={() => { triggerAttack('HUMIDITY_SPOOF'); setIsDemoMenuOpen(false); }}
-                  className="flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-medium text-sm p-3 border-b border-slate-100 last:border-0 cursor-pointer transition-colors"
-                >
-                  <Droplets size={16} className="text-blue-500" />
-                  Humid Spoof
-                </li>
-                <li 
-                  onClick={() => { triggerAttack('LIGHT_SPOOF'); setIsDemoMenuOpen(false); }}
-                  className="flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-medium text-sm p-3 border-b border-slate-100 last:border-0 cursor-pointer transition-colors"
-                >
-                  <Sun size={16} className="text-amber-500" />
-                  Light Spoof
-                </li>
-                <li 
-                  onClick={() => { triggerAttack('REPLAY_ATTACK'); setIsDemoMenuOpen(false); }}
-                  className="flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-medium text-sm p-3 border-b border-slate-100 last:border-0 cursor-pointer transition-colors"
-                >
-                  <RefreshCw size={16} className="text-rose-500" />
-                  Replay Attack
-                </li>
-              </ul>
-            </div>
-          )}
-        </div>
+        <span role="status" className={isLive ? 'font-semibold text-emerald-700' : 'font-semibold text-slate-500'}>
+          {label}
+        </span>
+        <button type="button" onClick={previewPacketWarning} disabled={Boolean(packetWarning)}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+          Demo packet warning
+        </button>
       </div>
-
-      {/* Attack banner */}
-      {activeAttack && <AttackBanner attack={activeAttack} />}
 
       {/* ── Row 1: Live Telemetry & Threat Level ────────────────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         <div className="lg:col-span-1">
-          <AnomalyGauge score={anomalyScore} zScores={zScores} />
+          {latestReading
+            ? <AnomalyGauge score={anomalyScore} zScores={zScores} />
+            : <div className="card rounded-xl p-5 text-sm text-slate-500">Awaiting anomaly baseline</div>}
         </div>
         
         <div className="lg:col-span-3">
@@ -180,7 +102,7 @@ export default function Dashboard() {
             zScore={zScores[sensor] || 0}
             isAnomaly={analysis.isAnomaly?.[sensor] || false}
             hmacStatus={hmacStatus}
-            isSpoofed={spoofedSensor === sensor}
+            isSpoofed={analysis.spoofResults?.[sensor]?.isSpoofing === true}
           />
         ))}
       </div>
@@ -196,7 +118,7 @@ export default function Dashboard() {
             icon={Shield}
             label="HMAC Status"
             value={hmacStatus}
-            color={hmacStatus === 'REPLAYED' ? '#f43f5e' : '#10b981'}
+            color={latestReading ? '#10b981' : '#64748b'}
             sub="SHA-256 packet signing"
           />
           <MetricCard
@@ -204,7 +126,7 @@ export default function Dashboard() {
             label="Sensor Ticks"
             value={tickCount.toLocaleString()}
             color="#6366f1"
-            sub={isConnected ? `Updated ${lastUpdate}` : 'Connecting...'}
+            sub={lastUpdate ? `Last device sample ${lastUpdate}` : label}
           />
         </div>
       </div>
@@ -212,14 +134,8 @@ export default function Dashboard() {
       {/* ── System info footer ──────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 rounded-xl text-xs font-mono text-slate-500 bg-white border border-slate-200 mt-6 shadow-sm">
         <span>SESSION · {latestReading?.sessionId?.slice(0, 8) || '--------'}</span>
-        <span>MODE · SIMULATION</span>
+        <span>SOURCE · ESP32</span>
         <span>PROTOCOL · MQTT + HMAC-SHA256</span>
-        <span>WINDOW · 60 readings</span>
-        <span>THRESHOLD · 2.5σ</span>
-        <span className="ml-auto flex items-center gap-1.5 p-1 px-3 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-100 uppercase tracking-widest text-[10px] font-bold">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.6)]" />
-          REAL-TIME ACTIVE
-        </span>
       </div>
     </div>
   );

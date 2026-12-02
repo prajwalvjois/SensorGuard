@@ -40,7 +40,6 @@ export const alertsAPI = {
 export const sensorsAPI = {
   history: () => api.get('/sensors/history'),
   status: () => api.get('/sensors/status'),
-  triggerAttack: (type) => api.post('/sensors/trigger-attack', { type }),
 };
 
 export default api;

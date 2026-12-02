@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.env
+.ino-build/
+.verification/
+firmware/SensorGuard/config.h

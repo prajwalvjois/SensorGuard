@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   LineChart, Line, AreaChart, Area, BarChart, Bar,
-  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Legend,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
   RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar, Cell
 } from 'recharts';
 import { BarChart2, TrendingUp, Clock, Zap, Target } from 'lucide-react';
@@ -19,10 +19,9 @@ const SENSOR_COLORS = {
 };
 
 const ATTACK_TYPES = [
-  { id: 'TEMPERATURE_SPOOF', label: 'Temp Spoof', color: '#f43f5e' }, // rose
-  { id: 'HUMIDITY_SPOOF', label: 'Humid Spoof', color: '#0ea5e9' }, // sky
-  { id: 'LIGHT_SPOOF', label: 'Light Spoof', color: '#f59e0b' }, // amber
-  { id: 'SOUND_SPOOF', label: 'Sound Spoof', color: '#6366f1' }, // indigo
+  { id: 'SENSOR_SPOOF', label: 'Isolated deviation', color: '#f43f5e' },
+  { id: 'THRESHOLD_BREACH', label: 'Threshold breach', color: '#f59e0b' },
+  { id: 'DATA_INJECTION', label: 'Rejected packet', color: '#6366f1' },
   { id: 'REPLAY_ATTACK', label: 'Replay Attack', color: '#10b981' }, // emerald
 ];
 
@@ -59,7 +58,7 @@ export default function Analytics() {
       humidity: sensorHistory.humidity?.[baseOffset + i]?.value ?? null,
       light:    sensorHistory.light?.[baseOffset + i]?.value    ?? null,
       sound:    sensorHistory.sound?.[baseOffset + i]?.value    ?? null,
-      anomaly:  pt.isAnomaly ? 85 : 10,
+      anomaly:  pt.anomalyScore ?? null,
     }));
   }, [sensorHistory, maxPoints]);
 
@@ -224,7 +223,6 @@ export default function Analytics() {
                 <XAxis dataKey="time" tick={{ ...axisStyle, fontSize: 9 }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
                 <YAxis tick={{ ...axisStyle, fontSize: 9 }} tickLine={false} axisLine={false} domain={[0, 100]} width={40} />
                 <Tooltip content={<CustomTooltip />} />
-                <ReferenceLine y={50} stroke="#f59e0b" strokeWidth={2} strokeDasharray="4 4" opacity={0.5} />
                 <Area type="step" dataKey="anomaly" stroke="#f43f5e" strokeWidth={2} fill="url(#anomaly-fill)" dot={false} isAnimationActive={false} />
               </AreaChart>
             </ResponsiveContainer>

@@ -1,19 +1,8 @@
-/**
- * AnomalyDetector — Cross-Sensor Correlation Engine
- *
- * Core Algorithm (Project Novelty):
- * ─────────────────────────────────
- * 1. Maintain a sliding window of recent readings per sensor.
- * 2. Compute z-score for each new reading against its window (μ ± σ).
- * 3. If z-score exceeds spoofThreshold for ANY sensor → run cross-correlation check:
- *    • If ALL neighboring sensors are flat (z < neighborFlat threshold):
- *        → SPOOFING DETECTED (single-sensor anomaly, no physical cause)
- *    • If neighboring sensors are ALSO anomalous (z > neighborEvent):
- *        → LEGITIMATE EVENT (real environmental change, e.g., fire, rain)
- * 4. Compute overall anomalyScore (0–100) as weighted max z-score.
- *
- * HARDWARE INTEGRATION: Replace addReading() calls with real ESP32 MQTT payloads.
- */
+function positiveEnv(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 class AnomalyDetector {
   constructor() {
     this.windowSize = 60; // readings per sensor
@@ -24,12 +13,19 @@ class AnomalyDetector {
       sound: [],
     };
     this.thresholds = {
-      spoof: 2.5,        // z-score to flag a sensor as anomalous
+      spoof: positiveEnv('ZSCORE_THRESHOLD', 2.5),
       neighborFlat: 0.5, // max neighbor z-score to confirm spoofing
       neighborEvent: 1.0, // min neighbor z-score to confirm real event
     };
+    this.stddevFloor = positiveEnv('STDDEV_FLOOR', 1);
+    this.deadbands = {
+      temperature: positiveEnv('DEADBAND_TEMP_C', 3),
+      humidity: positiveEnv('DEADBAND_HUMIDITY_PCT', 8),
+      light: positiveEnv('DEADBAND_LIGHT_ADC', 150),
+      sound: positiveEnv('DEADBAND_SOUND_ADC', 3000),
+    };
     // Correlation history for D3 heatmap
-    this.correlationMatrix = this._emptyMatrix();
+    this.correlationMatrix = null;
     this.readingCount = 0;
   }
 
@@ -59,8 +55,7 @@ class AnomalyDetector {
       isAnomaly[sensor] = zScores[sensor] > this.thresholds.spoof; // Check against threshold
     }
 
-    // 3. HARDWARE FIX: Bypass the strict cross-correlation!
-    // If ANY sensor crosses the threshold, we guarantee an alert is fired.
+    // Alert on physical anomalies and classify them using neighboring channels.
     const spoofResults = {};
     for (const sensor of sensors) {
       if (!isAnomaly[sensor]) continue;
@@ -68,9 +63,11 @@ class AnomalyDetector {
       const neighbors = sensors.filter(s => s !== sensor).map(s => zScores[s]);
       const avgNeighbor = neighbors.reduce((a, b) => a + b, 0) / neighbors.length;
 
+      const isolated = neighbors.every(z => z < this.thresholds.neighborFlat);
       spoofResults[sensor] = {
-        verdict: avgNeighbor > this.thresholds.neighborEvent ? 'CORRELATED_EVENT' : 'SPOOFING',
-        isSpoofing: true, // <--- CRITICAL FIX: This forces the backend to emit the alert and trigger the buzzer!
+        verdict: isolated ? 'ISOLATED_DEVIATION' :
+          avgNeighbor > this.thresholds.neighborEvent ? 'CORRELATED_DEVIATION' : 'MIXED_DEVIATION',
+        isSpoofing: isolated,
         confidence: Math.min(99, 50 + (zScores[sensor] * 10)),
         zScore: zScores[sensor],
         neighborZScore: avgNeighbor,
@@ -88,7 +85,7 @@ class AnomalyDetector {
     const maxZ = Math.max(0, ...Object.values(zScores));
     const anomalyScore = Math.min(100, Math.round((maxZ / 5) * 100));
 
-    if (this.readingCount % 10 === 0 && this.readingCount > 20) {
+    if (this.readingCount >= 5 && (!this.correlationMatrix || this.readingCount % 10 === 0)) {
       this.correlationMatrix = this._computeCorrelationMatrix();
     }
 
@@ -97,7 +94,7 @@ class AnomalyDetector {
       isAnomaly,
       spoofResults,
       anomalyScore,
-      isSpoofingDetected: primaryAttack !== null, // FIX: This will now correctly turn TRUE!
+      hasAnomaly: primaryAttack !== null,
       primaryAttack,
       correlationMatrix: this.correlationMatrix,
       windowSize: this.windows.temperature.length,
@@ -105,9 +102,9 @@ class AnomalyDetector {
   }
 
   updateThreshold(key, value) {
-    if (this.thresholds[key] !== undefined) {
-      this.thresholds[key] = parseFloat(value);
-    }
+    if (!Object.hasOwn(this.thresholds, key) || !Number.isFinite(value) || value <= 0) return false;
+    this.thresholds[key] = value;
+    return true;
   }
 
   // ─── Private Helpers ─────────────────────────────────────────────────────────
@@ -120,13 +117,11 @@ class AnomalyDetector {
   }
 
   _stats(arr) {
-    if (arr.length < 2) return { mean: arr[0] || 0, std: 1 };
+    if (arr.length < 2) return { mean: arr[0] || 0, std: this.stddevFloor };
     const mean = arr.reduce((a, b) => a + b, 0) / arr.length;
     const variance = arr.reduce((a, b) => a + (b - mean) ** 2, 0) / arr.length;
     
-    // FIX 1: Floor the standard deviation at 1.0. 
-    // This stops micro-fluctuations (0.001 variance) from inflating the z-score.
-    return { mean, std: Math.max(Math.sqrt(variance), 1.0) };
+    return { mean, std: Math.max(Math.sqrt(variance), this.stddevFloor) };
   }
 
   _zScore(sensor) {
@@ -137,22 +132,7 @@ class AnomalyDetector {
     const current = w[w.length - 1];
     const absoluteDeviation = Math.abs(current - mean);
 
-    // ─── FIX 2: PHYSICAL DEADBANDS (TOLERANCES) ───
-    // A reading must change by AT LEAST this much physically 
-    // before the algorithm even considers it an anomaly.
-    const tolerances = {
-      temperature: 3, // Ignore shifts smaller than 4.5 °C
-      humidity: 8.0,    // Ignore shifts smaller than 8 %
-      light: 150,       // Ignore small shadows (needs > 150 lux change)
-      sound: 30         // Ignore background talking (needs > 30 dB change)
-    };
-
-    // If the change is smaller than our tolerance, silently ignore it.
-    if (absoluteDeviation < tolerances[sensor]) {
-      return 0; 
-    }
-
-    // If it passed the physical check, calculate the actual statistical threat level
+    if (absoluteDeviation < this.deadbands[sensor]) return 0;
     return absoluteDeviation / std;
   }
 
@@ -181,15 +161,6 @@ class AnomalyDetector {
     return matrix;
   }
 
-  _emptyMatrix() {
-    const sensors = ['temperature', 'humidity', 'light', 'sound'];
-    const m = {};
-    for (const s1 of sensors) {
-      m[s1] = {};
-      for (const s2 of sensors) m[s1][s2] = s1 === s2 ? 1 : 0;
-    }
-    return m;
-  }
 }
 
 module.exports = new AnomalyDetector();

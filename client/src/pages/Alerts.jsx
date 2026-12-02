@@ -47,7 +47,7 @@ function AlertRow({ alert, onAck }) {
             <div className="p-4 rounded-xl font-mono text-xs space-y-3 bg-white/60 border border-white shadow-sm">
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div className="flex flex-col"><span className="text-slate-500 font-semibold mb-1">SENSOR</span><span className={`font-bold ${s.color}`}>{alert.sensor||'—'}</span></div>
-                <div className="flex flex-col"><span className="text-slate-500 font-semibold mb-1">HMAC</span><span className={`font-bold ${alert.attackVector?.hmacStatus==='REPLAYED'?'text-rose-600':'text-emerald-600'}`}>{alert.attackVector?.hmacStatus||'VALID'}</span></div>
+                <div className="flex flex-col"><span className="text-slate-500 font-semibold mb-1">HMAC</span><span className={`font-bold ${alert.attackVector?.hmacStatus !== 'VALID'?'text-rose-600':'text-emerald-600'}`}>{alert.attackVector?.hmacStatus||'—'}</span></div>
                 <div className="flex flex-col"><span className="text-slate-500 font-semibold mb-1">Z-SCORE</span><span className="text-slate-700 font-bold">{alert.attackVector?.deviationZScore?.toFixed(3)??'—'}σ</span></div>
                 <div className="flex flex-col"><span className="text-slate-500 font-semibold mb-1">CONFID</span><span className="text-slate-700 font-bold">{alert.attackVector?.confidence?.toFixed(1)??'—'}%</span></div>
               </div>

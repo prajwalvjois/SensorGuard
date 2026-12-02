@@ -114,8 +114,8 @@ function AlertRow({ alert, isNew }) {
               )}
               <div className="flex gap-2">
                 <span className="text-slate-500 font-semibold w-24 flex-shrink-0">HMAC</span>
-                <span className={alert.attackVector?.hmacStatus === 'REPLAYED' ? 'text-rose-500 font-bold' : 'text-emerald-500 font-bold'}>
-                  {alert.attackVector?.hmacStatus || 'VALID'}
+                <span className={alert.attackVector?.hmacStatus !== 'VALID' ? 'text-rose-500 font-bold' : 'text-emerald-500 font-bold'}>
+                  {alert.attackVector?.hmacStatus || '—'}
                 </span>
               </div>
               <div className="flex gap-2 mt-2 pt-2 border-t border-slate-200">

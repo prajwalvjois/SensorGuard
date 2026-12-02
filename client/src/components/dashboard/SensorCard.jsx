@@ -24,7 +24,7 @@ const SENSOR_META = {
   light: {
     icon: Sun,
     label: 'Light',
-    unit: 'lux',
+    unit: 'ADC',
     color: '#f59e0b',
     colorDim: 'rgba(245,158,11,0.1)',
     normalRange: [200, 1500],
@@ -32,7 +32,7 @@ const SENSOR_META = {
   sound: {
     icon: Volume2,
     label: 'Sound',
-    unit: 'dB',
+    unit: 'ADC',
     color: '#6366f1',
     colorDim: 'rgba(99,102,241,0.12)',
     normalRange: [20, 70],
@@ -55,7 +55,7 @@ const CustomTooltip = ({ active, payload }) => {
   );
 };
 
-export default function SensorCard({ sensor, data, currentValue, zScore = 0, isAnomaly = false, hmacStatus = 'VALID', isSpoofed = false }) {
+export default function SensorCard({ sensor, data, currentValue, zScore = 0, isAnomaly = false, hmacStatus = 'WAITING', isSpoofed = false }) {
   const meta = SENSOR_META[sensor] || SENSOR_META.temperature;
   const Icon = meta.icon;
 
@@ -118,7 +118,7 @@ export default function SensorCard({ sensor, data, currentValue, zScore = 0, isA
           ) : isAnomaly ? (
             <AlertTriangle size={12} color="#f97316" />
           ) : (
-            <CheckCircle2 size={12} color="#10b981" opacity={0.7} />
+            currentValue != null && <CheckCircle2 size={12} color="#10b981" opacity={0.7} />
           )}
         </div>
       </div>
@@ -134,7 +134,7 @@ export default function SensorCard({ sensor, data, currentValue, zScore = 0, isA
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2 }}
           >
-            {currentValue != null ? currentValue.toFixed(sensor === 'light' ? 0 : 1) : '—'}
+            {currentValue != null ? currentValue.toFixed(meta.unit === 'ADC' ? 0 : 1) : '—'}
           </motion.span>
         </AnimatePresence>
         <span className="text-sm font-bold text-slate-400 mb-1 font-mono uppercase tracking-widest">{meta.unit}</span>
@@ -179,10 +179,8 @@ export default function SensorCard({ sensor, data, currentValue, zScore = 0, isA
         <div
           className="flex items-center gap-1 px-1.5 py-0.5 rounded text-2xs font-mono"
           style={{
-            background: hmacStatus === 'REPLAYED'
-              ? 'rgba(244,63,94,0.1)'
-              : 'rgba(16,185,129,0.06)',
-            color: hmacStatus === 'REPLAYED' ? '#f43f5e' : 'rgba(16,185,129,0.8)',
+            background: hmacStatus === 'VALID' ? 'rgba(16,185,129,0.06)' : '#f1f5f9',
+            color: hmacStatus === 'VALID' ? '#047857' : '#64748b',
           }}
         >
           HMAC: {hmacStatus}

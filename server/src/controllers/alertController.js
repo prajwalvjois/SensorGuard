@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const Alert = require('../models/Alert');
-const simulatorService = require('../services/simulatorService');
+const telemetryService = require('../services/telemetryService');
 
 const getAlerts = async (req, res) => {
   try {
@@ -20,7 +20,7 @@ const getAlerts = async (req, res) => {
     }
 
     // Memory-mode fallback
-    let alerts = simulatorService.getInMemoryAlerts(200);
+    let alerts = telemetryService.getInMemoryAlerts(200);
     if (severity) alerts = alerts.filter(a => a.severity === severity);
     if (type) alerts = alerts.filter(a => a.type === type);
     const paginated = alerts.slice(Number(offset), Number(offset) + Number(limit));
@@ -59,7 +59,7 @@ const getAlertStats = async (req, res) => {
       for (const r of results) { stats[r._id] = r.count; stats.total += r.count; }
       stats.unacknowledged = await Alert.countDocuments({ isAcknowledged: false });
     } else {
-      const alerts = simulatorService.getInMemoryAlerts(200);
+      const alerts = telemetryService.getInMemoryAlerts(200);
       for (const a of alerts) {
         stats.total++;
         if (stats[a.severity] !== undefined) stats[a.severity]++;

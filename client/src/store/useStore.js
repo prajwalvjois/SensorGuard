@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-const MAX_HISTORY = 120;
+const MAX_HISTORY = 300;
 
 // ─── Auth Slice ───────────────────────────────────────────────────────────────
 const createAuthSlice = (set) => ({
@@ -11,7 +11,7 @@ const createAuthSlice = (set) => ({
   setAuth: (user, token) => set({ user, token, isAuthenticated: true }),
   clearAuth: () => {
     localStorage.removeItem('sg_token');
-    set({ user: null, token: null, isAuthenticated: false });
+    set({ user: null, token: null, isAuthenticated: false, packetWarning: null, lastWarningAt: null });
   },
 });
 
@@ -26,51 +26,56 @@ const createConnectionSlice = (set) => ({
 });
 
 // ─── Sensor Slice ─────────────────────────────────────────────────────────────
-const createSensorSlice = (set, get) => ({
-  latestReading: null,
+const readingState = (packet) => ({
+  latestReading: packet,
+  anomalyScore: packet?.analysis.anomalyScore ?? 0,
+  zScores: packet?.analysis.zScores ?? {},
+  correlationMatrix: packet?.analysis.correlationMatrix ?? null,
+  hmacStatus: packet?.hmac.status ?? 'WAITING',
+});
+
+const createSensorSlice = (set) => ({
+  ...readingState(null),
   sensorHistory: { temperature: [], humidity: [], light: [], sound: [] },
-  anomalyScore: 0,
-  activeAttack: null,
-  zScores: {},
-  correlationMatrix: null,
-  hmacStatus: 'VALID',
+  lastTelemetryAt: null,
+  thresholds: null,
   tickCount: 0,
 
   updateReading: (packet) => {
-    const { sensors, analysis, attackState, hmac } = packet;
-    const prev = get().sensorHistory;
-
-    // Append new point to each sensor's history array
-    const newHistory = { ...prev };
-    for (const [sensor, data] of Object.entries(sensors)) {
-      const point = {
-        value: data.value,
-        timestamp: packet.timestamp,
-        isAnomaly: analysis.isAnomaly?.[sensor] || false,
+    if (packet.source !== 'esp32' || packet.simulationMode !== false || packet.hmac?.status !== 'VALID') return;
+    set((state) => {
+      const sensorHistory = { ...state.sensorHistory };
+      for (const [sensor, data] of Object.entries(packet.sensors)) {
+        const point = {
+          value: data.value,
+          timestamp: packet.timestamp,
+          isAnomaly: packet.analysis.isAnomaly[sensor],
+          anomalyScore: packet.analysis.anomalyScore,
+        };
+        sensorHistory[sensor] = [...sensorHistory[sensor].slice(-MAX_HISTORY + 1), point];
+      }
+      return {
+        ...readingState(packet),
+        sensorHistory,
+        lastTelemetryAt: Date.now(),
+        tickCount: state.tickCount + 1,
       };
-      newHistory[sensor] = [...(prev[sensor] || []).slice(-MAX_HISTORY + 1), point];
-    }
-
-    set({
-      latestReading: packet,
-      sensorHistory: newHistory,
-      anomalyScore: analysis.anomalyScore,
-      activeAttack: attackState,
-      zScores: analysis.zScores || {},
-      correlationMatrix: analysis.correlationMatrix,
-      hmacStatus: hmac.status,
-      tickCount: get().tickCount + 1,
     });
   },
 
-  setHistory: (history) => {
-    // Convert raw history arrays to point arrays
-    const normalized = {};
-    for (const [sensor, points] of Object.entries(history)) {
-      normalized[sensor] = points.slice(-MAX_HISTORY);
-    }
-    set({ sensorHistory: normalized });
+  setTelemetrySnapshot: ({ history, latestReading, tickCount, thresholds, serverTime }) => {
+    const packet = latestReading?.source === 'esp32' && latestReading.simulationMode === false &&
+      latestReading.hmac?.status === 'VALID' ? latestReading : null;
+    set({
+      ...readingState(packet),
+      sensorHistory: history,
+      lastTelemetryAt: packet ? Date.now() - Math.max(0, serverTime - packet.receivedAt) : null,
+      thresholds,
+      tickCount,
+    });
   },
+
+  setThreshold: (key, value) => set((state) => ({ thresholds: { ...state.thresholds, [key]: value } })),
 });
 
 // ─── Alert Slice ──────────────────────────────────────────────────────────────
@@ -102,10 +107,17 @@ const createAlertSlice = (set, get) => ({
 
 // ─── UI Slice ─────────────────────────────────────────────────────────────────
 const createUISlice = (set) => ({
+  packetWarning: null,
+  lastWarningAt: null,
+  receivePacketWarning: (warning) => set(state => state.lastWarningAt === warning.detectedAt ? state : {
+    packetWarning: { ...warning, demo: false }, lastWarningAt: warning.detectedAt,
+  }),
+  previewPacketWarning: () => set(state => state.packetWarning && !state.packetWarning.demo ? state : {
+    packetWarning: { detectedAt: Date.now(), windowMs: 10000, total: 10, duplicates: 3, demo: true },
+  }),
+  dismissPacketWarning: () => set({ packetWarning: null }),
   sidebarExpanded: false,
   setSidebarExpanded: (val) => set({ sidebarExpanded: val }),
-  attackPanelOpen: false,
-  setAttackPanelOpen: (val) => set({ attackPanelOpen: val }),
 });
 
 // ─── Combined Store ───────────────────────────────────────────────────────────

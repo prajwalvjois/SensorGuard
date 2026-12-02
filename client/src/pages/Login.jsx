@@ -84,7 +84,7 @@ export default function Login() {
             <div className="flex items-center gap-2 px-3">
               <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" />
               <span className="text-xs text-slate-600 font-bold uppercase tracking-wider">
-                Simulator Active
+                ESP32 Telemetry
               </span>
             </div>
             <div className="w-px h-4 bg-slate-300" />

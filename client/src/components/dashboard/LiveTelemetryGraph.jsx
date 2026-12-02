@@ -9,6 +9,7 @@ const SENSOR_COLORS = {
   light: '#f59e0b',       // amber
   sound: '#6366f1'        // indigo
 };
+const SENSOR_UNITS = { temperature: '°C', humidity: '%', light: 'ADC', sound: 'ADC' };
 
 export default function LiveTelemetryGraph() {
   const { sensorHistory } = useStore();
@@ -20,16 +21,12 @@ export default function LiveTelemetryGraph() {
   const historyData = refSensor && sensorHistory ? sensorHistory[refSensor] : [];
   
   // Downsample or take last 60 points
-  const displayData = historyData.slice(-60).map((item, index) => {
+  const points = historyData.slice(-60);
+  const firstIndex = historyData.length - points.length;
+  const displayData = points.map((item, index) => {
     const pt = { timestamp: format(new Date(item.timestamp), 'HH:mm:ss') };
     sensorKeys.forEach(key => {
-      // Find matching index relative to the sliced array. Since sensor histories are synced, this is safe.
-      const originalIndex = historyData.length - 60 + index;
-      if (originalIndex >= 0 && sensorHistory[key][originalIndex]) {
-        pt[key] = sensorHistory[key][originalIndex].value;
-      } else if (sensorHistory[key][index]) {
-        pt[key] = sensorHistory[key][index].value;
-      }
+      pt[key] = sensorHistory[key][firstIndex + index]?.value;
     });
     return pt;
   });
@@ -51,7 +48,8 @@ export default function LiveTelemetryGraph() {
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
               <XAxis dataKey="timestamp" stroke="#94a3b8" fontSize={10} tickMargin={8} minTickGap={20} />
-              <YAxis stroke="#94a3b8" fontSize={10} tickMargin={4} />
+              <YAxis yAxisId="dht" stroke="#94a3b8" fontSize={10} tickMargin={4} />
+              <YAxis yAxisId="adc" orientation="right" stroke="#94a3b8" fontSize={10} tickMargin={4} />
               <Tooltip 
                 contentStyle={{ backgroundColor: 'rgba(255, 255, 255, 0.95)', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '12px' }}
                 itemStyle={{ color: '#334155' }}
@@ -61,7 +59,8 @@ export default function LiveTelemetryGraph() {
                 <Area 
                   key={key}
                   type="monotone" 
-                  name={key.charAt(0).toUpperCase() + key.slice(1)}
+                  name={key.charAt(0).toUpperCase() + key.slice(1) + ' (' + SENSOR_UNITS[key] + ')'}
+                  yAxisId={SENSOR_UNITS[key] === 'ADC' ? 'adc' : 'dht'}
                   dataKey={key} 
                   stroke={SENSOR_COLORS[key] || '#94a3b8'} 
                   strokeWidth={2} 

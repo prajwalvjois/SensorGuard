@@ -1,89 +1,40 @@
-const crypto = require('crypto');
+const { createHmac, timingSafeEqual } = require('node:crypto');
 
-/**
- * HMACService — Signs sensor packets and detects replay attacks.
- * Uses a sliding time-window to track seen signatures.
- * HARDWARE INTEGRATION: Replace generatePacket() with MQTT packet handler.
- */
-class HMACService {
-  constructor() {
-    this.secret = process.env.HMAC_SECRET || 'sensorguard-hmac-secret-2025';
-    this.replayWindowMs = 5 * 60 * 1000; // 5-minute replay window
-    this.seenSignatures = new Map(); // signature → timestamp
+const timestampToleranceMs = Number(process.env.TIMESTAMP_TOLERANCE_MS || 5000);
+const nonceTtlMs = Number(process.env.NONCE_CACHE_TTL_MS || 60000);
 
-    // Prune stale signatures every 60 seconds
-    setInterval(() => this._pruneWindow(), 60 * 1000);
+if (!Number.isSafeInteger(timestampToleranceMs) || timestampToleranceMs <= 0 ||
+    !Number.isSafeInteger(nonceTtlMs) || nonceTtlMs < 2 * timestampToleranceMs) {
+  throw new Error('Set a positive timestamp tolerance and a nonce cache TTL of at least twice that tolerance');
+}
+
+const seenNonces = new Map();
+
+function verify(message, signature, timestamp, nonce, now = Date.now()) {
+  if (!process.env.HMAC_SECRET) return 'HMAC_NOT_CONFIGURED';
+  if (typeof signature !== 'string' || !/^[0-9a-f]{64}$/.test(signature)) return 'MALFORMED_SIGNATURE';
+
+  const expected = createHmac('sha256', process.env.HMAC_SECRET).update(message).digest();
+  if (!timingSafeEqual(Buffer.from(signature, 'hex'), expected)) return 'INVALID_SIGNATURE';
+
+  if (!Number.isSafeInteger(timestamp) || Math.abs(now - timestamp) > timestampToleranceMs) {
+    return 'STALE_TIMESTAMP';
   }
+  if (!Number.isSafeInteger(nonce) || nonce < 0 || nonce > 0xffffffff) return 'INVALID_NONCE';
 
-  /**
-   * Signs a sensor payload and returns { signature, timestamp, nonce }.
-   */
-  sign(payload) {
-    const timestamp = Date.now();
-    const nonce = crypto.randomBytes(8).toString('hex');
-    const message = JSON.stringify({ ...payload, timestamp, nonce });
-    const signature = crypto
-      .createHmac('sha256', this.secret)
-      .update(message)
-      .digest('hex');
-    return { signature, timestamp, nonce, message };
+  for (const [key, expiresAt] of seenNonces) {
+    if (expiresAt <= now) seenNonces.delete(key);
+    else break;
   }
+  if (seenNonces.has(nonce)) return 'REPLAY_DETECTED';
+  seenNonces.set(nonce, now + nonceTtlMs);
+  return 'OK';
+}
 
-  /**
-   * Verifies a packet signature and checks for replay.
-   * Returns { valid, replayed, reason }.
-   */
-  verify(payload, signature, timestamp, nonce) {
-    // Reconstruct expected signature
-    const message = JSON.stringify({ ...payload, timestamp, nonce });
-    const expected = crypto
-      .createHmac('sha256', this.secret)
-      .update(message)
-      .digest('hex');
-
-    let valid = false;
-    try {
-      valid = crypto.timingSafeEqual(
-        Buffer.from(signature, 'hex'),
-        Buffer.from(expected, 'hex')
-      );
-    } catch {
-      return { valid: false, replayed: false, reason: 'MALFORMED_SIGNATURE' };
-    }
-
-    if (!valid) return { valid: false, replayed: false, reason: 'INVALID_SIGNATURE' };
-
-    // Timestamp freshness check
-    if (Date.now() - timestamp > this.replayWindowMs) {
-      return { valid: false, replayed: false, reason: 'EXPIRED_TIMESTAMP' };
-    }
-
-    // Replay check — same signature seen before?
-    if (this.seenSignatures.has(signature)) {
-      return { valid: true, replayed: true, reason: 'REPLAY_DETECTED' };
-    }
-
-    this.seenSignatures.set(signature, Date.now());
-    return { valid: true, replayed: false, reason: 'OK' };
-  }
-
-  /**
-   * Simulate a replay attack by returning an already-seen signature.
-   * Used by SimulatorService for demo purposes.
-   */
-  simulateReplay() {
-    const entries = [...this.seenSignatures.entries()];
-    if (entries.length === 0) return null;
-    const randomEntry = entries[Math.floor(Math.random() * Math.min(entries.length, 10))];
-    return { signature: randomEntry[0], originalTimestamp: randomEntry[1] };
-  }
-
-  _pruneWindow() {
-    const cutoff = Date.now() - this.replayWindowMs;
-    for (const [sig, ts] of this.seenSignatures) {
-      if (ts < cutoff) this.seenSignatures.delete(sig);
-    }
+function restoreNonce(nonce, receivedAt, now = Date.now()) {
+  if (Number.isSafeInteger(nonce) && now - receivedAt.getTime() < nonceTtlMs) {
+    seenNonces.set(nonce, now + nonceTtlMs);
   }
 }
 
-module.exports = new HMACService();
+module.exports = { verify, restoreNonce };

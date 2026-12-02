@@ -10,9 +10,10 @@ const rateLimit = require('express-rate-limit');
 
 const authRoutes = require('./routes/auth');
 const sensorRoutes = require('./routes/sensors');
-const { alertRouter: alertRoutes } = require('./routes/alerts');
+const alertRoutes = require('./routes/alerts');
 const setupSocketHandlers = require('./socket/socketHandler');
 const { seedDefaultUser } = require('./controllers/authController');
+const telemetry = require('./services/telemetryService');
 
 const app = express();
 const server = http.createServer(app);
@@ -56,7 +57,7 @@ app.get('/api/health', (req, res) => {
     version: '1.0.0',
     timestamp: new Date().toISOString(),
     database: mongoose.connection.readyState === 1 ? 'connected' : 'memory-mode',
-    simulator: 'active',
+    telemetry: telemetry.getStatus(),
   });
 });
 
@@ -72,7 +73,7 @@ app.use((err, req, res, _next) => {
 // ─── Database Connection ──────────────────────────────────────────────────────
 const connectDB = async () => {
   try {
-    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/sensorguard', {
+    await mongoose.connect(process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/sensorguard', {
       serverSelectionTimeoutMS: 4000,
     });
     console.log('  [DB] MongoDB connected');
@@ -87,16 +88,17 @@ const connectDB = async () => {
 // ─── Boot ─────────────────────────────────────────────────────────────────────
 setupSocketHandlers(io);
 
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 3000;
 
-connectDB().then(() => {
-  server.listen(PORT, () => {
+connectDB().then(async () => {
+  await telemetry.restoreHistory();
+  telemetry.start();
+  server.listen(PORT, process.env.SERVER_HOST, () => {
     console.log('\n');
     console.log('  ╔═══════════════════════════════════════╗');
     console.log('  ║   🛡️  SensorGuard — Backend Active     ║');
     console.log(`  ║   Port: ${PORT}   Mode: ${process.env.NODE_ENV || 'development'}        ║`);
     console.log('  ║   🔌 Socket.io ready                   ║');
-    console.log('  ║   🧪 Sensor simulator running          ║');
     console.log('  ╚═══════════════════════════════════════╝\n');
   });
 });

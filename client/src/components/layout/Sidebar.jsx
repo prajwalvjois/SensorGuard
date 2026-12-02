@@ -68,7 +68,7 @@ export default function Sidebar() {
       <div className="flex flex-col gap-4 w-full px-6 mt-4 border-t border-slate-100 pt-6">
         <div title={isConnected ? 'Connected' : 'Disconnected'} className="flex items-center gap-3 bg-slate-50 px-3 py-2 rounded-lg border border-slate-200">
           <span className={clsx('block w-2.5 h-2.5 rounded-full', isConnected ? 'bg-emerald-500 shadow-[0_0_6px_#10b981]' : 'bg-rose-500 shadow-[0_0_6px_#f43f5e]')} />
-          <span className="text-xs font-bold text-slate-600">{isConnected ? 'System Live' : 'Offline'}</span>
+          <span className="text-xs font-bold text-slate-600">{isConnected ? 'Backend connected' : 'Offline'}</span>
         </div>
 
         <motion.button

@@ -28,7 +28,7 @@ function LiveClock() {
 
 export default function Header() {
   const location = useLocation();
-  const { isConnected, connectionStatus, anomalyScore, unreadCount, markAllRead, user } = useStore();
+  const { isConnected, connectionStatus, anomalyScore, latestReading, unreadCount, markAllRead, user } = useStore();
   const [showAlerts, setShowAlerts] = useState(false);
 
   const pageTitle = pathLabels[location.pathname] || 'SensorGuard';
@@ -53,7 +53,7 @@ export default function Header() {
         {/* Anomaly score chip */}
         <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl font-mono text-sm font-bold border ${scoreBg} ${scoreColor}`}>
           <Activity size={16} />
-          <span>{anomalyScore.toFixed(0)}</span>
+          <span>{latestReading ? anomalyScore.toFixed(0) : '—'}</span>
           <span className="opacity-50 text-xs font-medium">/ 100</span>
         </div>
 
@@ -65,7 +65,7 @@ export default function Header() {
             <WifiOff size={16} className="text-rose-500 animate-pulse" />
           )}
           <span className={`text-xs font-bold tracking-wider font-mono uppercase ${isConnected ? 'text-emerald-600' : 'text-rose-600'}`}>
-            {isConnected ? 'LIVE' : connectionStatus}
+            {isConnected ? 'API CONNECTED' : connectionStatus}
           </span>
         </div>
 

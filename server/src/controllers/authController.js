@@ -35,7 +35,7 @@ const saveUser = async (userData) => {
     email: userData.email.toLowerCase(),
     role: userData.role || 'operator',
     isActive: true,
-    preferences: { alertThreshold: 2.5, simulationMode: true, tickRate: 2000 },
+    preferences: { alertThreshold: 2.5, simulationMode: false, tickRate: 2000 },
     createdAt: new Date(),
   };
   inMemoryUsers.push(user);
