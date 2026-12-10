@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, useLayoutEffect } from 'react';
 import { format } from 'date-fns';
 import { useChartTheme } from '../../lib/theme';
+import { eventFills } from './EventRateChart';
 import { EVENT_CATEGORIES, EVENT_ORDER, eventCategory, alertTime } from '../../lib/analysis';
 
 const ROW_H = 30;
@@ -52,8 +53,8 @@ export default function EventTimeline({ alerts, from, to }) {
         {ticks.map((t) => (
           <g key={t}>
             <line x1={x(t)} x2={x(t)} y1={0} y2={EVENT_ORDER.length * ROW_H} stroke={theme.grid} strokeDasharray="2 4" />
-            <text x={x(t)} y={height - 6} fontSize={10} fill={theme.tick} textAnchor="middle" fontFamily="JetBrains Mono, monospace">
-              {format(t, 'HH:mm')}
+            <text x={x(t)} y={height - 6} fontSize={11} fill={theme.tick} textAnchor="middle" fontFamily="JetBrains Mono, monospace">
+              {format(t, 'HH:mm:ss')}
             </text>
           </g>
         ))}
@@ -61,7 +62,7 @@ export default function EventTimeline({ alerts, from, to }) {
           const row = EVENT_ORDER.indexOf(e.cat);
           const cy = row * ROW_H + ROW_H / 2;
           const cx = x(e.t);
-          const color = theme.status[EVENT_CATEGORIES[e.cat].tone];
+          const color = eventFills(theme)[e.cat];
           return (
             <g key={e.a._id} onMouseEnter={() => setHover({ e, cx, cy })} onMouseLeave={() => setHover(null)}>
               <circle cx={cx} cy={cy} r={10} fill="transparent" />
@@ -72,7 +73,7 @@ export default function EventTimeline({ alerts, from, to }) {
       </svg>
       {hover && (
         <div
-          className="absolute z-10 pointer-events-none rounded-md border border-line bg-raised px-3 py-2 text-xs shadow-pop w-56"
+          className="absolute z-10 pointer-events-none rounded-[3px] border border-line bg-raised px-2.5 py-2 text-xs shadow-lg w-56"
           style={{ left: Math.min(hover.cx + 10, width - 230), top: hover.cy + 10 }}
         >
           <div className="font-mono text-ink-3">{format(hover.e.t, 'HH:mm:ss')}</div>

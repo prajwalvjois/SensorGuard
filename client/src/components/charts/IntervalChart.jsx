@@ -9,7 +9,7 @@ function IntervalTip({ active, payload }) {
   if (!active || !payload?.length) return null;
   const row = payload[0].payload;
   return (
-    <div className="rounded-md border border-line bg-raised px-3 py-2 text-xs shadow-pop">
+    <div className="rounded-[3px] border border-line bg-raised px-2.5 py-2 text-xs shadow-lg">
       <div className="font-mono text-ink-3">{format(row.t, 'HH:mm:ss')}</div>
       <div className="text-ink mt-0.5">
         <span className="font-mono">{row.seconds.toFixed(2)} s</span>
@@ -28,19 +28,19 @@ export default function IntervalChart({ intervals, height = 180 }) {
     <div style={{ height }} className="w-full">
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={intervals} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-          <CartesianGrid stroke={theme.grid} vertical={false} />
+          <CartesianGrid stroke={theme.grid} />
           <XAxis
             dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']}
-            tickFormatter={(t) => format(t, 'HH:mm:ss')} tick={{ fill: theme.tick, fontSize: 10 }}
+            tickFormatter={(t) => format(t, 'HH:mm:ss')} tick={{ fill: theme.tick, fontSize: 11 }}
             tickLine={false} axisLine={{ stroke: theme.axis }} minTickGap={64}
           />
           <YAxis
-            domain={[0, Math.ceil(max)]} width={36} tick={{ fill: theme.tick, fontSize: 10 }}
+            domain={[0, Math.ceil(max)]} width={36} tick={{ fill: theme.tick, fontSize: 11 }}
             tickLine={false} axisLine={false} tickFormatter={(v) => `${v}s`} allowDecimals={false}
           />
           <ReferenceLine
             y={expected} stroke={theme.baseline} strokeDasharray="4 4"
-            label={{ value: 'Expected 2 s', position: 'insideTopRight', fill: theme.tick, fontSize: 10 }}
+            label={{ value: 'Expected 2 s', position: 'insideTopRight', fill: theme.tick, fontSize: 11 }}
           />
           <Tooltip content={<IntervalTip />} cursor={{ stroke: theme.tick }} isAnimationActive={false} />
           <Line

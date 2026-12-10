@@ -22,7 +22,7 @@ function Trace() {
     <svg viewBox="0 0 564 120" className="w-full h-24" aria-hidden="true">
       {[20, 50, 80, 110].map((y) => <line key={y} x1="0" x2="564" y1={y} y2={y} stroke="rgb(var(--line))" strokeDasharray="2 6" />)}
       <polyline points={pts} fill="none" stroke="rgb(var(--accent))" strokeWidth="1.5" strokeOpacity="0.8" />
-      <circle cx={31 * 12} cy={60 + Math.sin(31 / 3) * 8 + Math.sin(31 / 1.3) * 3 - 38} r="4" fill="#dc3c3d" stroke="rgb(var(--surface))" strokeWidth="2" />
+      <circle cx={31 * 12} cy={60 + Math.sin(31 / 3) * 8 + Math.sin(31 / 1.3) * 3 - 38} r="4" fill="#f2495c" stroke="rgb(var(--surface))" strokeWidth="2" />
     </svg>
   );
 }
@@ -62,7 +62,7 @@ export default function Login() {
       {/* Brand panel */}
       <div className="hidden lg:flex flex-col justify-between p-12 border-r border-line-soft bg-surface">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-md bg-accent/15 flex items-center justify-center">
+          <div className="w-8 h-8 rounded-[3px] bg-accent/15 flex items-center justify-center">
             <ShieldCheck size={18} className="text-accent" strokeWidth={2.25} />
           </div>
           <span className="text-[15px] font-semibold tracking-tight">SensorGuard</span>
@@ -76,13 +76,13 @@ export default function Login() {
           <p className="text-[14px] text-ink-2 mt-3 leading-relaxed">
             Live telemetry from an ESP32 node, verified packet by packet and checked for physical tampering.
           </p>
-          <div className="mt-8 panel p-4 bg-raised">
+          <div className="mt-8 gpanel p-4">
             <Trace />
           </div>
           <ul className="mt-8 space-y-5">
             {features.map(({ icon: Icon, title, text }) => (
               <li key={title} className="flex gap-3">
-                <div className="w-8 h-8 rounded-md border border-line bg-raised flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-[3px] border border-line bg-raised flex items-center justify-center shrink-0">
                   <Icon size={15} className="text-ink-2" />
                 </div>
                 <div>
@@ -99,14 +99,14 @@ export default function Login() {
 
       {/* Form */}
       <div className="flex items-center justify-center p-6">
-        <div className="w-full max-w-sm">
+        <div className="w-full max-w-sm gpanel p-8">
           <div className="lg:hidden flex items-center gap-2.5 mb-8">
             <ShieldCheck size={20} className="text-accent" />
             <span className="text-[15px] font-semibold">SensorGuard</span>
           </div>
 
           {phase === 'authenticated' ? (
-            <div className="panel p-8 flex flex-col items-center text-center gap-3">
+            <div className="gpanel p-8 flex flex-col items-center text-center gap-3">
               <div className="w-10 h-10 rounded-full bg-status-good/15 flex items-center justify-center">
                 <Check size={20} className="text-status-good" />
               </div>
@@ -155,7 +155,7 @@ export default function Login() {
                 </label>
 
                 {error && (
-                  <div role="alert" className="flex items-start gap-2 rounded-md border border-status-critical/30 bg-status-critical/10 px-3 py-2.5 text-xs text-ink">
+                  <div role="alert" className="flex items-start gap-2 rounded-[3px] border border-status-critical/30 bg-status-critical/10 px-3 py-2.5 text-xs text-ink">
                     <AlertCircle size={14} className="text-status-critical mt-0.5 shrink-0" />
                     {error}
                   </div>

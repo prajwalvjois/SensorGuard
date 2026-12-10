@@ -11,7 +11,7 @@ export default function PacketWarning() {
     <aside
       role="alert"
       aria-atomic="true"
-      className="fixed right-5 top-[68px] z-50 w-[360px] rounded-lg border border-status-warn/40 bg-raised shadow-pop overflow-hidden"
+      className="fixed right-5 top-[56px] z-50 w-[360px] rounded-[3px] border border-status-warn/40 bg-raised shadow-pop overflow-hidden"
     >
       <div className="h-0.5 bg-status-warn" />
       <div className="flex gap-3 p-4">

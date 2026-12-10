@@ -69,7 +69,7 @@ function Row({ a, matrix, theme, hover, setHover }) {
             onMouseEnter={() => setHover({ a, b })}
             onFocus={() => setHover({ a, b })}
             onMouseLeave={() => setHover(null)}
-            className="relative h-12 rounded-[3px] flex items-center justify-center font-mono text-xs transition-shadow disabled:cursor-default"
+            className="relative h-12 rounded-[2px] flex items-center justify-center font-mono text-xs transition-shadow disabled:cursor-default"
             style={{
               background: bg,
               color: diag ? theme.tick : strong ? '#ffffff' : theme.ink,

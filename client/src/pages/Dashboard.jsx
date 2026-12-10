@@ -1,42 +1,39 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import clsx from 'clsx';
 import useStore from '../store/useStore';
 import { useTelemetryStatus } from '../hooks/useTelemetryStatus';
-import { SENSORS, SENSOR_KEYS } from '../lib/sensors';
-import { threatLevel, streamHealth, eventCategory, alertTime } from '../lib/analysis';
-import { useChartTheme } from '../lib/theme';
-import { Panel, PageHeader, StatusPill, Stat, Segmented, toneClasses, useNow, ago } from '../components/ui/primitives';
-import SensorTile from '../components/dashboard/SensorTile';
-import DetectorPanel from '../components/dashboard/DetectorPanel';
-import EventFeed from '../components/dashboard/EventFeed';
+import { SENSORS, SENSOR_KEYS, formatValue, formatDelta } from '../lib/sensors';
+import { threatLevel, streamHealth, sensorSummary, eventCategory, alertTime } from '../lib/analysis';
+import { useChartTheme, usePrefs, TIME_WINDOWS } from '../lib/theme';
+import { Panel, Row, StatPanel, Gauge, BarGauge, StatusPill, toneClasses, useNow, ago } from '../components/ui/primitives';
 import SensorTrendChart from '../components/charts/SensorTrendChart';
-import clsx from 'clsx';
+import EventRateChart from '../components/charts/EventRateChart';
+import EventTable from '../components/dashboard/EventTable';
 
 const TEN_MIN = 10 * 60 * 1000;
 
 function headline({ latestReading, isLive, lastTelemetryAt, now, recentRejected }) {
   if (!latestReading) return {
-    title: 'Waiting for the first signed packet',
-    body: 'The backend is listening on the broker. Readings appear as soon as the ESP32 publishes a packet that passes the signature, timestamp and nonce checks.',
+    tone: 'info', label: 'Waiting', title: 'Waiting for the first signed packet',
+    body: 'The backend is listening on the broker. Readings appear once the ESP32 publishes a packet that passes the signature, timestamp and nonce checks.',
   };
   if (!isLive) return {
-    title: 'Telemetry has stopped',
-    body: `No accepted packet for ${ago(lastTelemetryAt, now).replace(' ago', '')}. The ESP32 may be offline or unable to reach the broker. The values below are the last ones received.`,
+    tone: 'warn', label: 'Stale', title: 'Telemetry has stopped',
+    body: `No accepted packet for ${ago(lastTelemetryAt, now).replace(' ago', '')}. The ESP32 may be offline or unable to reach the broker. Values shown are the last ones received.`,
   };
   const p = latestReading.analysis?.primaryAttack;
   if (p) {
     const label = SENSORS[p.sensor]?.label;
     return p.isSpoofing
-      ? { title: `${label} jumped on its own`, body: `${label} moved ${p.zScore.toFixed(1)}σ from its baseline while the other sensors stayed flat. That pattern points to tampering with, or spoofing of, this one sensor. The ESP32 buzzer has been triggered.` }
-      : { title: `Physical change detected on ${label.toLowerCase()}`, body: `${label} moved ${p.zScore.toFixed(1)}σ from its baseline and other sensors moved with it, which points to a real change in the room. The ESP32 buzzer has been triggered.` };
+      ? { tone: 'critical', label: 'Tamper suspected', title: `${label} jumped on its own`, body: `${label} moved ${p.zScore.toFixed(1)}σ from its baseline while the other sensors stayed flat — typical of tampering with or spoofing one sensor. The ESP32 buzzer was triggered.` }
+      : { tone: 'serious', label: 'Physical event', title: `Change detected on ${label.toLowerCase()}`, body: `${label} moved ${p.zScore.toFixed(1)}σ and other sensors moved with it — typical of a real change in the room. The ESP32 buzzer was triggered.` };
   }
   if (recentRejected > 0) return {
-    title: 'Readings normal · packets being rejected',
-    body: `${recentRejected} packet${recentRejected === 1 ? '' : 's'} failed validation in the last 10 minutes. Rejected packets never reach the readings, but repeated failures suggest someone is publishing to the broker.`,
+    tone: 'warn', label: 'Packets rejected', title: 'Readings normal · packets being rejected',
+    body: `${recentRejected} packet${recentRejected === 1 ? '' : 's'} failed validation in the last 10 minutes. They never reached the readings, but repeated failures suggest someone is publishing to the broker.`,
   };
-  return {
-    title: 'All sensors within normal range',
-    body: 'Every packet is signed and fresh, and all four readings are inside their quiet zones.',
-  };
+  return { tone: 'good', label: 'Healthy', title: 'All sensors within normal range', body: 'Every packet is signed and fresh, and all four readings are inside their quiet zones.' };
 }
 
 export default function Dashboard() {
@@ -51,14 +48,24 @@ export default function Dashboard() {
   const thresholds = useStore((s) => s.thresholds);
   const alerts = useStore((s) => s.alerts);
   const lastTelemetryAt = useStore((s) => s.lastTelemetryAt);
-  const [focus, setFocus] = useState('temperature');
+  const windowPoints = usePrefs((s) => s.windowPoints);
+  const windowLabel = TIME_WINDOWS.find((w) => w.value === windowPoints)?.short;
 
   const analysis = latestReading?.analysis;
   const level = threatLevel(anomalyScore, Boolean(latestReading));
-  const health = useMemo(() => streamHealth(sensorHistory.temperature), [sensorHistory.temperature]);
+  const windowed = useMemo(
+    () => Object.fromEntries(SENSOR_KEYS.map((k) => [k, (sensorHistory[k] || []).slice(-windowPoints)])),
+    [sensorHistory, windowPoints],
+  );
+  const health = useMemo(() => streamHealth(windowed.temperature), [windowed]);
+  const summaries = useMemo(
+    () => Object.fromEntries(SENSOR_KEYS.map((k) => [k, sensorSummary(sensorHistory[k], k)])),
+    [sensorHistory],
+  );
 
+  const tenMinBucket = Math.floor(now / 10000);
   const recent = useMemo(() => {
-    const since = now - TEN_MIN;
+    const since = Date.now() - TEN_MIN;
     const r = { rejected: 0, physical: 0 };
     for (const a of alerts) {
       const t = alertTime(a);
@@ -68,119 +75,129 @@ export default function Dashboard() {
       else if (c === 'isolated' || c === 'correlated') r.physical++;
     }
     return r;
-    // recompute every ~10 s rather than every second
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [alerts, Math.floor(now / 10000)]);
+  }, [alerts, tenMinBucket]);
 
   const h = headline({ latestReading, isLive, lastTelemetryAt, now, recentRejected: recent.rejected });
-  const tone = toneClasses(level.tone);
+  const age = lastTelemetryAt ? Math.round((now - lastTelemetryAt) / 1000) : null;
+  const from = windowed.temperature[0]?.timestamp ?? now - windowPoints * 2000;
+  const limit = thresholds?.spoof || 2.5;
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Overview"
-        description="Live state of the ESP32 sensor node, the detector and the packet stream."
-      />
-
-      {/* Summary */}
-      <section className="panel overflow-hidden">
-        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-          <div className="p-5 flex gap-4 border-b xl:border-b-0 xl:border-r border-line-soft">
-            <div className={clsx('w-1 rounded-full shrink-0', tone.dot)} />
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 mb-2">
-                <span className="eyebrow">Threat level</span>
-                <StatusPill tone={level.tone}>{level.label}</StatusPill>
-                {latestReading && (
-                  <span className="text-xs text-ink-3 num">score {Math.round(anomalyScore)}/100</span>
-                )}
+    <div className="space-y-3">
+      <Row id="ov-facts" title="Quick facts" count={6}>
+        <div className="grid grid-cols-2 md:grid-cols-6 xl:grid-cols-12 gap-2">
+          <Panel title="Status" className="col-span-2 md:col-span-6 xl:col-span-4" height={156}>
+            <div className="h-full flex gap-3">
+              <div className={clsx('w-1 rounded-full shrink-0', toneClasses(h.tone).dot)} />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2"><StatusPill tone={h.tone}>{h.label}</StatusPill></div>
+                <div className="text-[15px] font-medium text-ink mt-1.5">{h.title}</div>
+                <p className="text-xs text-ink-2 mt-1 leading-relaxed line-clamp-3">{h.body}</p>
               </div>
-              <h2 className="text-lg font-semibold text-ink tracking-tight">{h.title}</h2>
-              <p className="text-[13px] text-ink-2 mt-1 leading-relaxed max-w-2xl">{h.body}</p>
             </div>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4 divide-line-soft">
-            <Stat
-              className="p-5"
-              label="Accepted"
-              value={tickCount.toLocaleString()}
-              sub="signed packets this session"
-              info="Packets that passed signature, timestamp and nonce checks since the backend started."
-            />
-            <Stat
-              className="p-5"
-              label="Delivery"
-              value={health ? `${(health.delivery * 100).toFixed(1)}%` : '—'}
-              sub={health ? `${health.received} of ${health.expected} expected` : 'needs a few packets'}
-              info="Packets received compared with the number the ESP32 should have sent at one every 2 seconds, over the visible history."
-            />
-            <Stat
-              className="p-5"
-              label="Rejected"
-              value={recent.rejected}
-              sub="last 10 minutes"
-              info="Packets dropped for a bad signature, stale timestamp, reused nonce or invalid data."
-            />
-            <Stat
-              className="p-5"
-              label="Physical alerts"
-              value={recent.physical}
-              sub="last 10 minutes"
-              info="Readings that left their quiet zone and crossed the z-score threshold."
-            />
-          </div>
+          </Panel>
+          <Panel title="Threat score" className="col-span-2 xl:col-span-2" height={156}
+            info="Highest deviation across the four sensors, scaled so 5σ = 100. The detector alerts from 50 (2.5σ) upwards.">
+            <div className="h-full flex flex-col items-center">
+              <div className="flex-1 w-full min-h-0">
+                <Gauge value={latestReading ? anomalyScore : null} thresholds={[{ at: 0, tone: 'good' }, { at: 40, tone: 'warn' }, { at: 60, tone: 'serious' }, { at: 80, tone: 'critical' }]} />
+              </div>
+              <div className="text-xs text-ink-2 -mt-1">{level.label}</div>
+            </div>
+          </Panel>
+          <StatPanel className="col-span-1 md:col-span-2 xl:col-span-2" height={156} title="Accepted packets"
+            value={tickCount.toLocaleString()} sub="this session" tone={tickCount ? 'good' : undefined}
+            info="Packets that passed signature, timestamp and nonce checks since the backend started." />
+          <StatPanel className="col-span-1 md:col-span-2 xl:col-span-2" height={156} title="Delivery"
+            value={health ? (health.delivery * 100).toFixed(1) : '—'} unit={health ? '%' : ''}
+            sub={health ? `${health.received}/${health.expected} expected · ${windowLabel}` : 'needs packets'}
+            tone={!health ? undefined : health.delivery >= 0.99 ? 'good' : health.delivery >= 0.95 ? 'warn' : 'critical'}
+            info="Packets received compared with one every 2 seconds over the selected time range." />
+          <StatPanel className="col-span-1 md:col-span-2 xl:col-span-2" height={156} title="Rejected · 10m"
+            value={recent.rejected} sub={age == null ? 'no packets yet' : `last packet ${age}s ago`}
+            tone={recent.rejected ? 'critical' : 'good'}
+            info="Packets dropped for a bad signature, stale timestamp, reused nonce or invalid data." />
         </div>
-      </section>
+      </Row>
 
-      {/* Sensor tiles */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {SENSOR_KEYS.map((k) => (
-          <SensorTile
-            key={k}
-            sensor={k}
-            points={sensorHistory[k]}
-            flagged={Boolean(analysis?.isAnomaly?.[k])}
-            isolated={analysis?.spoofResults?.[k]?.isSpoofing === true}
-            live={isLive}
-            active={focus === k}
-            onSelect={() => setFocus(k)}
-          />
-        ))}
-      </div>
+      <Row id="ov-readings" title="Sensor readings" count={4}>
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-2">
+          {SENSOR_KEYS.map((k) => {
+            const s = summaries[k];
+            const flagged = analysis?.isAnomaly?.[k];
+            const used = s?.headroomUsed ?? 0;
+            const tone = !s ? undefined : flagged || used >= 1 ? 'critical' : used >= 0.75 ? 'warn' : 'good';
+            return (
+              <StatPanel key={k} height={130} title={SENSORS[k].label}
+                value={formatValue(k, s?.current)} unit={SENSORS[k].unit}
+                sub={s ? `${formatDelta(k, s.deviation)} vs baseline · ${s.trend.label}` : 'waiting'}
+                tone={tone} sparkColor={theme.series[k]}
+                spark={windowed[k].map((p) => p.value)}
+                info={`${SENSORS[k].describe} The number turns amber past 75% of the quiet zone (±${SENSORS[k].deadband} ${SENSORS[k].unit}) and red once the detector flags it.`} />
+            );
+          })}
+        </div>
+      </Row>
 
-      {/* Explorer + detector */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-        <Panel
-          className="xl:col-span-2"
-          title={`${SENSORS[focus].label} · last ${Math.max(1, Math.round((health?.spanMinutes || 0)))} min`}
-          subtitle={SENSORS[focus].describe}
-          info="The solid line is the reading. The dashed line is its baseline (average of the previous 59 readings). The shaded band is the quiet zone — baseline ± the deadband — where the detector ignores changes. Red dots mark readings the backend flagged."
-          actions={
-            <Segmented
-              label="Sensor"
-              value={focus}
-              onChange={setFocus}
-              options={SENSOR_KEYS.map((k) => ({ value: k, label: SENSORS[k].short }))}
-            />
-          }
-        >
-          <SensorTrendChart sensor={focus} points={sensorHistory[focus]} height={260} />
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 mt-3 text-xs text-ink-2">
-            <span className="flex items-center gap-1.5"><span className="w-4 h-0.5 rounded" style={{ background: theme.series[focus] }} />Reading</span>
-            <span className="flex items-center gap-1.5"><span className="w-4 border-t border-dashed" style={{ borderColor: theme.baseline }} />Baseline</span>
-            <span className="flex items-center gap-1.5"><span className="w-4 h-2.5 rounded-sm" style={{ background: theme.zone }} />Quiet zone (±{SENSORS[focus].deadband} {SENSORS[focus].unit}, default)</span>
-            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: theme.status.critical }} />Flagged reading</span>
-          </div>
-        </Panel>
-        <DetectorPanel
-          zScores={zScores}
-          threshold={thresholds?.spoof}
-          analysis={analysis}
-          hasReading={Boolean(latestReading)}
-        />
-      </div>
+      <Row id="ov-telemetry" title="Telemetry" count={4}>
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+          {SENSOR_KEYS.map((k) => (
+            <Panel key={k} title={`${SENSORS[k].label} (${SENSORS[k].unit})`}
+              info="Filled line: reading. Dashed line: baseline (average of the previous 59 readings). Shaded band: quiet zone, baseline ± deadband, where changes are ignored. Red dots: readings the backend flagged.">
+              <SensorTrendChart sensor={k} points={windowed[k]} height={190} />
+            </Panel>
+          ))}
+        </div>
+      </Row>
 
-      <EventFeed alerts={alerts} />
+      <Row id="ov-detection" title="Detection" count={2}>
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-2">
+          <Panel title="Deviation score (z)" className="xl:col-span-5" height={250}
+            info="Once a reading leaves its quiet zone the backend scores how unusual it is, in standard deviations. The white marker is the alert threshold; past it the buzzer sounds.">
+            <div className="h-full flex flex-col justify-center gap-3.5 px-1">
+              {SENSOR_KEYS.map((k) => {
+                const z = zScores?.[k] ?? 0;
+                return (
+                  <BarGauge key={k} label={SENSORS[k].label} swatch={theme.series[k]} value={z} max={limit * 2} mark={limit}
+                    display={latestReading ? `${z.toFixed(2)}σ` : '—'}
+                    color={z > limit ? theme.status.critical : z > 0 ? theme.status.warn : theme.status.good} />
+                );
+              })}
+              <div className="flex justify-between text-[11px] text-ink-3 font-mono"><span>0σ</span><span>threshold {limit}σ</span><span>{limit * 2}σ</span></div>
+            </div>
+          </Panel>
+          <Panel title="Quiet zone used" className="xl:col-span-7" height={250}
+            info="How far each reading sits from its baseline, as a share of its deadband (server defaults). Below 100% the detector ignores the change entirely.">
+            <div className="h-full grid grid-cols-4 gap-2">
+              {SENSOR_KEYS.map((k) => (
+                <div key={k} className="flex flex-col items-center min-w-0">
+                  <div className="flex-1 w-full min-h-0">
+                    <Gauge value={summaries[k] ? Math.min(150, summaries[k].headroomUsed * 100) : null} max={150} unit="%"
+                      thresholds={[{ at: 0, tone: 'good' }, { at: 75, tone: 'warn' }, { at: 100, tone: 'critical' }]} />
+                  </div>
+                  <div className="text-xs text-ink-2 flex items-center gap-1.5 -mt-1">
+                    <span className="w-2.5 h-2.5 rounded-[2px]" style={{ background: theme.series[k] }} />{SENSORS[k].label}
+                  </div>
+                  <div className="text-[11px] text-ink-3 font-mono">±{SENSORS[k].deadband} {SENSORS[k].unit}</div>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        </div>
+      </Row>
+
+      <Row id="ov-events" title="Events" count={2}>
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-2">
+          <Panel title={`Events over time · ${windowLabel}`} className="xl:col-span-5" height={290}
+            info="Detector alerts and rejected packets per time bucket, stacked by kind.">
+            <EventRateChart alerts={alerts} from={from} to={now} height={220} />
+          </Panel>
+          <Panel title="Recent events" className="xl:col-span-7" height={290} flush
+            actions={<Link to="/alerts" className="btn-ghost h-6 text-xs">View all</Link>}>
+            <EventTable alerts={alerts.slice(0, 12)} compact emptyText="No events yet" />
+          </Panel>
+        </div>
+      </Row>
     </div>
   );
 }

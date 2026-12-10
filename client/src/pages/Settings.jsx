@@ -4,7 +4,7 @@ import useStore from '../store/useStore';
 import { updateThreshold } from '../hooks/useSocket';
 import { usePrefs } from '../lib/theme';
 import { SENSORS, SENSOR_KEYS } from '../lib/sensors';
-import { PageHeader, Panel, Segmented } from '../components/ui/primitives';
+import { Panel, Row, Segmented } from '../components/ui/primitives';
 
 const fields = [
   {
@@ -60,24 +60,25 @@ export default function Settings() {
   };
 
   return (
-    <div className="space-y-4 max-w-4xl">
-      <PageHeader title="Settings" description="Detector thresholds, appearance and session details." />
+    <div className="space-y-3 max-w-5xl">
+      <Row id="st-detector" title="Detector" count={2}>
 
-      <Panel
-        title="Detection thresholds"
-        subtitle={canEdit ? 'Changes apply to the live detector for every connected dashboard' : 'Read-only — sign in as an admin while connected to change these'}
-        actions={canEdit && (
-          <>
-            <button type="button" className="btn" onClick={() => setDraft({})} disabled={!Object.keys(draft).length}>
-              <RotateCcw size={14} /> Reset
-            </button>
-            <button type="button" className="btn-primary h-8" onClick={handleSave} disabled={!Object.keys(draft).length}>
-              <Save size={14} /> Apply
-            </button>
-          </>
-        )}
-        bodyClassName="py-0"
-      >
+      <Panel title="Detection thresholds"
+        info={canEdit ? 'Changes apply to the live detector for every connected dashboard.' : 'Read-only — sign in as an admin while connected to change these.'}>
+        <div className="flex items-center justify-between gap-3 px-1 pb-1 border-b border-line-soft">
+          <span className="text-xs text-ink-3">{canEdit ? 'Applies to the live detector for every connected dashboard' : 'Read-only — sign in as an admin while connected'}</span>
+          {canEdit && (
+            <div className="flex gap-2">
+              <button type="button" className="btn h-7 text-xs" onClick={() => setDraft({})} disabled={!Object.keys(draft).length}>
+                <RotateCcw size={13} /> Reset
+              </button>
+              <button type="button" className="btn-primary h-7 text-xs" onClick={handleSave} disabled={!Object.keys(draft).length}>
+                <Save size={13} /> Apply
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="px-1">
         {thresholds ? (
           fields.map(({ key, ...f }) => (
             <Slider
@@ -92,19 +93,17 @@ export default function Settings() {
         ) : (
           <p className="text-xs text-ink-3 py-4">Waiting for the backend configuration.</p>
         )}
+        </div>
       </Panel>
 
-      <Panel
-        title="Quiet zones"
-        subtitle="Deadbands are set in the server's .env file and are not editable here"
-      >
+      <Panel title="Quiet zones" info="Deadbands are set in the server's .env file and are not editable here.">
         <p className="text-xs text-ink-3 leading-relaxed mb-3">
           A reading must move further than its deadband from the baseline before the detector scores it at all.
           These are the defaults the dashboard uses for its quiet-zone shading.
         </p>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {SENSOR_KEYS.map((k) => (
-            <div key={k} className="kv rounded-md border border-line-soft bg-raised px-3 py-2">
+            <div key={k} className="kv rounded-[3px] border border-line-soft bg-bg px-3 py-2">
               <dt>{SENSORS[k].label}</dt>
               <dd className="font-mono">±{SENSORS[k].deadband} {SENSORS[k].unit}</dd>
             </div>
@@ -112,9 +111,12 @@ export default function Settings() {
         </div>
       </Panel>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      </Row>
+
+      <Row id="st-prefs" title="Preferences" count={3}>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
         <Panel title="Appearance">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center justify-between gap-4 h-full px-1">
             <div>
               <div className="text-[13px] text-ink">Theme</div>
               <p className="text-xs text-ink-3 mt-0.5">Saved on this browser.</p>
@@ -129,7 +131,7 @@ export default function Settings() {
         </Panel>
 
         <Panel title="Notifications">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center justify-between gap-4 h-full px-1">
             <div>
               <div className="text-[13px] text-ink">Packet rejection warning</div>
               <p className="text-xs text-ink-3 mt-0.5">Shown when 10 packets fail within 10 seconds.</p>
@@ -142,7 +144,7 @@ export default function Settings() {
       </div>
 
       <Panel title="Session">
-        <dl className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <dl className="grid grid-cols-2 md:grid-cols-4 gap-4 px-1 py-1">
           {[
             ['Name', user?.name || '—'],
             ['Email', user?.email || '—'],
@@ -153,6 +155,8 @@ export default function Settings() {
           ))}
         </dl>
       </Panel>
+
+      </Row>
 
       <p className="text-2xs text-ink-3 text-center pt-2">SensorGuard · IDEA Lab project · 2025–26</p>
     </div>
