@@ -1,6 +1,5 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useEffect } from 'react';
-import { AnimatePresence } from 'framer-motion';
 import useStore from './store/useStore';
 import { useSocket } from './hooks/useSocket';
 import Layout from './components/layout/Layout';
@@ -10,6 +9,7 @@ import Analytics from './pages/Analytics';
 import Alerts from './pages/Alerts';
 import Sensors from './pages/Sensors';
 import Settings from './pages/Settings';
+import { useApplyTheme } from './lib/theme';
 
 // Protected route wrapper
 const Guard = ({ children }) => {
@@ -26,6 +26,7 @@ const SocketBridge = () => {
 
 export default function App() {
   const { isAuthenticated, token, setAuth } = useStore();
+  useApplyTheme();
 
   // Re-hydrate auth from localStorage on refresh
   useEffect(() => {
@@ -47,10 +48,9 @@ export default function App() {
   }, [token]);
 
   return (
-    <div className="min-h-screen bg-transparent">
+    <div className="min-h-screen">
       {isAuthenticated && <SocketBridge />}
 
-      <AnimatePresence mode="wait">
         <Routes>
           <Route path="/login" element={
             isAuthenticated ? <Navigate to="/dashboard" replace /> : <Login />
@@ -69,7 +69,6 @@ export default function App() {
 
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
-      </AnimatePresence>
     </div>
   );
 }

@@ -1,31 +1,34 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SensorGuard — IoT Intrusion Detection</title>
-    <meta name="description" content="Real-time IoT sensor spoofing attack detection with cross-sensor correlation analysis" />
+    <title>SensorGuard · Sensor Integrity Monitor</title>
+    <meta name="description" content="Real-time monitoring of signed ESP32 telemetry, physical anomalies and packet integrity" />
     <link rel="icon" type="image/svg+xml" href="/shield.svg" />
 
-    <!-- Google Fonts: Space Grotesk + Outfit (display) + Space Mono -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@300;400;500;600;700&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
 
+    <script>
+      // Apply the saved theme before first paint so there is no flash.
+      try {
+        var saved = JSON.parse(localStorage.getItem('sg-ui') || '{}');
+        var theme = saved.state && saved.state.theme;
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      } catch (e) {}
+    </script>
     <style>
-      /* Immediate light background before React mounts */
-      html, body, #root { height: 100%; background: #f8fafc; color: #1e293b; }
-      * { box-sizing: border-box; }
-      ::-webkit-scrollbar { width: 4px; height: 4px; }
-      ::-webkit-scrollbar-track { background: transparent; }
-      ::-webkit-scrollbar-thumb { background: rgba(99,102,241,0.2); border-radius: 2px; }
-      ::-webkit-scrollbar-thumb:hover { background: rgba(99,102,241,0.4); }
+      html, body, #root { height: 100%; }
+      html[data-theme='dark'] body { background: #0d0f13; color: #e6e8eb; }
+      html[data-theme='light'] body { background: #f4f5f7; color: #14171c; }
     </style>
   </head>
-  <body class="bg-slate-50 text-slate-800">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

@@ -1,142 +1,186 @@
-import { Shield, Cpu } from 'lucide-react';
-import { formatDistanceToNow } from 'date-fns';
+import { useMemo, useState } from 'react';
 import useStore from '../store/useStore';
 import { useTelemetryStatus } from '../hooks/useTelemetryStatus';
-import SensorCard from '../components/dashboard/SensorCard';
-import AnomalyGauge from '../components/dashboard/AnomalyGauge';
-import AttackLog from '../components/dashboard/AttackLog';
-import LiveTelemetryGraph from '../components/dashboard/LiveTelemetryGraph';
+import { SENSORS, SENSOR_KEYS } from '../lib/sensors';
+import { threatLevel, streamHealth, eventCategory, alertTime } from '../lib/analysis';
+import { useChartTheme } from '../lib/theme';
+import { Panel, PageHeader, StatusPill, Stat, Segmented, toneClasses, useNow, ago } from '../components/ui/primitives';
+import SensorTile from '../components/dashboard/SensorTile';
+import DetectorPanel from '../components/dashboard/DetectorPanel';
+import EventFeed from '../components/dashboard/EventFeed';
+import SensorTrendChart from '../components/charts/SensorTrendChart';
+import clsx from 'clsx';
 
-// Top-level metric card
-function MetricCard({ icon: Icon, label, value, sub, color = '#00e5ff', trend }) {
-  // Use a softer blue for light theme instead of neon cyan
-  const displayColor = color === '#00e5ff' ? '#0ea5e9' : color;
-  return (
-    <div className="bg-white/60 backdrop-blur-xl border border-white/80 shadow-lg shadow-slate-200/50 rounded-2xl p-6">
-      <div className="flex items-start justify-between mb-4">
-        <div
-          className="flex items-center justify-center w-8 h-8 rounded-lg"
-          style={{ background: `${displayColor}12`, border: `1px solid ${displayColor}22` }}
-        >
-          <Icon size={15} color={displayColor} strokeWidth={1.5} />
-        </div>
-        {trend !== undefined && (
-          <span
-            className="text-xs font-semibold px-2 py-0.5 rounded shadow-sm"
-            style={{
-              background: trend > 0 ? '#fee2e2' : '#dcfce7',
-              color: trend > 0 ? '#ef4444' : '#22c55e',
-            }}
-          >
-            {trend > 0 ? '+' : ''}{trend}
-          </span>
-        )}
-      </div>
-      <p className="text-4xl lg:text-5xl font-black tracking-tight mb-1" style={{ color: displayColor }}>
-        {value}
-      </p>
-      <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">{label}</p>
-      {sub && <p className="text-xs text-slate-400 mt-1 font-medium tracking-wide">{sub}</p>}
-    </div>
-  );
+const TEN_MIN = 10 * 60 * 1000;
+
+function headline({ latestReading, isLive, lastTelemetryAt, now, recentRejected }) {
+  if (!latestReading) return {
+    title: 'Waiting for the first signed packet',
+    body: 'The backend is listening on the broker. Readings appear as soon as the ESP32 publishes a packet that passes the signature, timestamp and nonce checks.',
+  };
+  if (!isLive) return {
+    title: 'Telemetry has stopped',
+    body: `No accepted packet for ${ago(lastTelemetryAt, now).replace(' ago', '')}. The ESP32 may be offline or unable to reach the broker. The values below are the last ones received.`,
+  };
+  const p = latestReading.analysis?.primaryAttack;
+  if (p) {
+    const label = SENSORS[p.sensor]?.label;
+    return p.isSpoofing
+      ? { title: `${label} jumped on its own`, body: `${label} moved ${p.zScore.toFixed(1)}σ from its baseline while the other sensors stayed flat. That pattern points to tampering with, or spoofing of, this one sensor. The ESP32 buzzer has been triggered.` }
+      : { title: `Physical change detected on ${label.toLowerCase()}`, body: `${label} moved ${p.zScore.toFixed(1)}σ from its baseline and other sensors moved with it, which points to a real change in the room. The ESP32 buzzer has been triggered.` };
+  }
+  if (recentRejected > 0) return {
+    title: 'Readings normal · packets being rejected',
+    body: `${recentRejected} packet${recentRejected === 1 ? '' : 's'} failed validation in the last 10 minutes. Rejected packets never reach the readings, but repeated failures suggest someone is publishing to the broker.`,
+  };
+  return {
+    title: 'All sensors within normal range',
+    body: 'Every packet is signed and fresh, and all four readings are inside their quiet zones.',
+  };
 }
 
 export default function Dashboard() {
-  const { isLive, label } = useTelemetryStatus();
-  const {
-    latestReading,
-    sensorHistory,
-    anomalyScore,
-    zScores,
-    hmacStatus,
-    tickCount,
-    previewPacketWarning,
-    packetWarning,
-  } = useStore();
+  const now = useNow();
+  const theme = useChartTheme();
+  const { isLive } = useTelemetryStatus();
+  const latestReading = useStore((s) => s.latestReading);
+  const sensorHistory = useStore((s) => s.sensorHistory);
+  const anomalyScore = useStore((s) => s.anomalyScore);
+  const zScores = useStore((s) => s.zScores);
+  const tickCount = useStore((s) => s.tickCount);
+  const thresholds = useStore((s) => s.thresholds);
+  const alerts = useStore((s) => s.alerts);
+  const lastTelemetryAt = useStore((s) => s.lastTelemetryAt);
+  const [focus, setFocus] = useState('temperature');
 
-  const sensors = latestReading?.sensors || {};
-  const analysis = latestReading?.analysis || {};
+  const analysis = latestReading?.analysis;
+  const level = threatLevel(anomalyScore, Boolean(latestReading));
+  const health = useMemo(() => streamHealth(sensorHistory.temperature), [sensorHistory.temperature]);
 
-  const lastUpdate = latestReading
-    ? formatDistanceToNow(latestReading.timestamp, { addSuffix: true })
-    : null;
+  const recent = useMemo(() => {
+    const since = now - TEN_MIN;
+    const r = { rejected: 0, physical: 0 };
+    for (const a of alerts) {
+      const t = alertTime(a);
+      if (t == null || t < since) continue;
+      const c = eventCategory(a);
+      if (c === 'replay' || c === 'rejected') r.rejected++;
+      else if (c === 'isolated' || c === 'correlated') r.physical++;
+    }
+    return r;
+    // recompute every ~10 s rather than every second
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alerts, Math.floor(now / 10000)]);
+
+  const h = headline({ latestReading, isLive, lastTelemetryAt, now, recentRejected: recent.rejected });
+  const tone = toneClasses(level.tone);
 
   return (
-    <div className="space-y-4 pb-8">
-      {/* ── Header Row ─────────────────────────────────────────────── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 pb-2">
-        <div>
-          <h1 className="text-2xl font-black text-slate-800 tracking-tight">Executive Dashboard</h1>
-          <p className="text-sm text-slate-500 font-medium">Live operational telemetry and threat heuristics</p>
-        </div>
-        <span role="status" className={isLive ? 'font-semibold text-emerald-700' : 'font-semibold text-slate-500'}>
-          {label}
-        </span>
-        <button type="button" onClick={previewPacketWarning} disabled={Boolean(packetWarning)}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-          Demo packet warning
-        </button>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        title="Overview"
+        description="Live state of the ESP32 sensor node, the detector and the packet stream."
+      />
 
-      {/* ── Row 1: Live Telemetry & Threat Level ────────────────────────────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        <div className="lg:col-span-1">
-          {latestReading
-            ? <AnomalyGauge score={anomalyScore} zScores={zScores} />
-            : <div className="card rounded-xl p-5 text-sm text-slate-500">Awaiting anomaly baseline</div>}
+      {/* Summary */}
+      <section className="panel overflow-hidden">
+        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+          <div className="p-5 flex gap-4 border-b xl:border-b-0 xl:border-r border-line-soft">
+            <div className={clsx('w-1 rounded-full shrink-0', tone.dot)} />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="eyebrow">Threat level</span>
+                <StatusPill tone={level.tone}>{level.label}</StatusPill>
+                {latestReading && (
+                  <span className="text-xs text-ink-3 num">score {Math.round(anomalyScore)}/100</span>
+                )}
+              </div>
+              <h2 className="text-lg font-semibold text-ink tracking-tight">{h.title}</h2>
+              <p className="text-[13px] text-ink-2 mt-1 leading-relaxed max-w-2xl">{h.body}</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4 divide-line-soft">
+            <Stat
+              className="p-5"
+              label="Accepted"
+              value={tickCount.toLocaleString()}
+              sub="signed packets this session"
+              info="Packets that passed signature, timestamp and nonce checks since the backend started."
+            />
+            <Stat
+              className="p-5"
+              label="Delivery"
+              value={health ? `${(health.delivery * 100).toFixed(1)}%` : '—'}
+              sub={health ? `${health.received} of ${health.expected} expected` : 'needs a few packets'}
+              info="Packets received compared with the number the ESP32 should have sent at one every 2 seconds, over the visible history."
+            />
+            <Stat
+              className="p-5"
+              label="Rejected"
+              value={recent.rejected}
+              sub="last 10 minutes"
+              info="Packets dropped for a bad signature, stale timestamp, reused nonce or invalid data."
+            />
+            <Stat
+              className="p-5"
+              label="Physical alerts"
+              value={recent.physical}
+              sub="last 10 minutes"
+              info="Readings that left their quiet zone and crossed the z-score threshold."
+            />
+          </div>
         </div>
-        
-        <div className="lg:col-span-3">
-          <LiveTelemetryGraph />
-        </div>
-      </div>
+      </section>
 
-      {/* ── Row 2: Sensor cards ──────────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
-        {['temperature', 'humidity', 'light', 'sound'].map((sensor) => (
-          <SensorCard
-            key={sensor}
-            sensor={sensor}
-            data={sensorHistory[sensor] || []}
-            currentValue={sensors[sensor]?.value}
-            zScore={zScores[sensor] || 0}
-            isAnomaly={analysis.isAnomaly?.[sensor] || false}
-            hmacStatus={hmacStatus}
-            isSpoofed={analysis.spoofResults?.[sensor]?.isSpoofing === true}
+      {/* Sensor tiles */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        {SENSOR_KEYS.map((k) => (
+          <SensorTile
+            key={k}
+            sensor={k}
+            points={sensorHistory[k]}
+            flagged={Boolean(analysis?.isAnomaly?.[k])}
+            isolated={analysis?.spoofResults?.[k]?.isSpoofing === true}
+            live={isLive}
+            active={focus === k}
+            onSelect={() => setFocus(k)}
           />
         ))}
       </div>
 
-      {/* ── Row 3: Logs & Metrics ──────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        <div className="lg:col-span-3">
-          <AttackLog />
-        </div>
-        
-        <div className="lg:col-span-1 flex flex-col justify-end gap-6 h-full">
-          <MetricCard
-            icon={Shield}
-            label="HMAC Status"
-            value={hmacStatus}
-            color={latestReading ? '#10b981' : '#64748b'}
-            sub="SHA-256 packet signing"
-          />
-          <MetricCard
-            icon={Cpu}
-            label="Sensor Ticks"
-            value={tickCount.toLocaleString()}
-            color="#6366f1"
-            sub={lastUpdate ? `Last device sample ${lastUpdate}` : label}
-          />
-        </div>
+      {/* Explorer + detector */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        <Panel
+          className="xl:col-span-2"
+          title={`${SENSORS[focus].label} · last ${Math.max(1, Math.round((health?.spanMinutes || 0)))} min`}
+          subtitle={SENSORS[focus].describe}
+          info="The solid line is the reading. The dashed line is its baseline (average of the previous 59 readings). The shaded band is the quiet zone — baseline ± the deadband — where the detector ignores changes. Red dots mark readings the backend flagged."
+          actions={
+            <Segmented
+              label="Sensor"
+              value={focus}
+              onChange={setFocus}
+              options={SENSOR_KEYS.map((k) => ({ value: k, label: SENSORS[k].short }))}
+            />
+          }
+        >
+          <SensorTrendChart sensor={focus} points={sensorHistory[focus]} height={260} />
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 mt-3 text-xs text-ink-2">
+            <span className="flex items-center gap-1.5"><span className="w-4 h-0.5 rounded" style={{ background: theme.series[focus] }} />Reading</span>
+            <span className="flex items-center gap-1.5"><span className="w-4 border-t border-dashed" style={{ borderColor: theme.baseline }} />Baseline</span>
+            <span className="flex items-center gap-1.5"><span className="w-4 h-2.5 rounded-sm" style={{ background: theme.zone }} />Quiet zone (±{SENSORS[focus].deadband} {SENSORS[focus].unit}, default)</span>
+            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: theme.status.critical }} />Flagged reading</span>
+          </div>
+        </Panel>
+        <DetectorPanel
+          zScores={zScores}
+          threshold={thresholds?.spoof}
+          analysis={analysis}
+          hasReading={Boolean(latestReading)}
+        />
       </div>
 
-      {/* ── System info footer ──────────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 rounded-xl text-xs font-mono text-slate-500 bg-white border border-slate-200 mt-6 shadow-sm">
-        <span>SESSION · {latestReading?.sessionId?.slice(0, 8) || '--------'}</span>
-        <span>SOURCE · ESP32</span>
-        <span>PROTOCOL · MQTT + HMAC-SHA256</span>
-      </div>
+      <EventFeed alerts={alerts} />
     </div>
   );
 }

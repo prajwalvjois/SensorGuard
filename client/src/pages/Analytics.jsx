@@ -1,235 +1,262 @@
 import { useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
-import {
-  LineChart, Line, AreaChart, Area, BarChart, Bar,
-  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
-  RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar, Cell
-} from 'recharts';
-import { BarChart2, TrendingUp, Clock, Zap, Target } from 'lucide-react';
-import { format } from 'date-fns';
+import { ArrowUpRight, ArrowDownRight, ArrowRight } from 'lucide-react';
 import useStore from '../store/useStore';
+import { SENSORS, SENSOR_KEYS, formatValue, formatDelta } from '../lib/sensors';
+import {
+  correlation, describeCorrelation, streamHealth, sensorSummary, mean, stdDev,
+  EVENT_CATEGORIES, EVENT_ORDER, eventCategory, rejectionReason, alertTime,
+} from '../lib/analysis';
+import { useChartTheme } from '../lib/theme';
+import { Panel, PageHeader, Segmented, Stat, EmptyState, toneClasses, useNow } from '../components/ui/primitives';
+import CorrelationMatrix from '../components/charts/CorrelationMatrix';
+import EventTimeline from '../components/charts/EventTimeline';
+import IntervalChart from '../components/charts/IntervalChart';
 
-import CorrelationHeatmap from '../components/dashboard/CorrelationHeatmap';
-
-const SENSOR_COLORS = {
-  temperature: '#f43f5e', // rose
-  humidity:    '#0ea5e9', // sky
-  light:       '#f59e0b', // amber
-  sound:       '#6366f1', // indigo
-};
-
-const ATTACK_TYPES = [
-  { id: 'SENSOR_SPOOF', label: 'Isolated deviation', color: '#f43f5e' },
-  { id: 'THRESHOLD_BREACH', label: 'Threshold breach', color: '#f59e0b' },
-  { id: 'DATA_INJECTION', label: 'Rejected packet', color: '#6366f1' },
-  { id: 'REPLAY_ATTACK', label: 'Replay Attack', color: '#10b981' }, // emerald
+const WINDOWS = [
+  { value: 30, label: '1 min' },
+  { value: 150, label: '5 min' },
+  { value: 300, label: '10 min' },
 ];
 
-const CustomTooltip = ({ active, payload }) => {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="px-3 py-2 rounded-lg text-xs font-mono space-y-1 shadow-lg border border-slate-200 bg-white/95 backdrop-blur-md">
-      {payload.map((p) => (
-        <div key={p.name} className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full" style={{ background: p.color || p.payload?.color || '#333' }} />
-          <span className="text-slate-600 capitalize font-semibold">{p.name}:</span>
-          <span style={{ color: p.color || p.payload?.color || '#333' }} className="font-bold">{typeof p.value === 'number' ? p.value.toFixed(2) : p.value}</span>
-        </div>
-      ))}
-    </div>
-  );
-};
-
-const TIME_WINDOWS = [{ label: '1 min', points: 30 }, { label: '5 min', points: 150 }, { label: 'All', points: 300 }];
-const axisStyle = { fill: '#64748b', fontSize: 10, fontFamily: 'ui-mono, SFMono-Regular, Menlo, Monaco, Consolas, monospace' };
-const gridStyle = { stroke: '#e2e8f0' };
+const TREND_ICON = { up: ArrowUpRight, down: ArrowDownRight, steady: ArrowRight };
 
 export default function Analytics() {
-  const { sensorHistory, alerts, zScores } = useStore();
-  const [windowIdx, setWindowIdx] = useState(1);
-  const maxPoints = TIME_WINDOWS[windowIdx].points;
+  const now = useNow(5000);
+  const theme = useChartTheme();
+  const sensorHistory = useStore((s) => s.sensorHistory);
+  const alerts = useStore((s) => s.alerts);
+  const [count, setCount] = useState(150);
 
-  const timeSeries = useMemo(() => {
-    const temps = (sensorHistory.temperature || []).slice(-maxPoints);
-    const baseOffset = (sensorHistory.temperature || []).length - temps.length;
-    return temps.map((pt, i) => ({
-      time: format(new Date(pt.timestamp), 'HH:mm:ss'),
-      temperature: pt.value,
-      humidity: sensorHistory.humidity?.[baseOffset + i]?.value ?? null,
-      light:    sensorHistory.light?.[baseOffset + i]?.value    ?? null,
-      sound:    sensorHistory.sound?.[baseOffset + i]?.value    ?? null,
-      anomaly:  pt.anomalyScore ?? null,
-    }));
-  }, [sensorHistory, maxPoints]);
+  const windowed = useMemo(
+    () => Object.fromEntries(SENSOR_KEYS.map((k) => [k, (sensorHistory[k] || []).slice(-count)])),
+    [sensorHistory, count],
+  );
+  const from = windowed.temperature[0]?.timestamp ?? now - (count * 2000);
+  const to = Math.max(now, windowed.temperature[windowed.temperature.length - 1]?.timestamp ?? now);
 
-  const alertsByType = useMemo(() => {
-    const counts = {};
-    for (const a of alerts) counts[a.type] = (counts[a.type] || 0) + 1;
-    
-    return ATTACK_TYPES.map(type => ({
-      name: type.label,
-      count: counts[type.id] || 0,
-      color: type.color
-    }));
-  }, [alerts]);
+  const corr = useMemo(() => correlation(windowed, count), [windowed, count]);
+  const health = useMemo(() => streamHealth(windowed.temperature), [windowed]);
 
-  const alertsBySeverity = useMemo(() =>
-    ['critical', 'high', 'medium', 'low'].map(sev => ({
-      severity: sev.toUpperCase(),
-      count: alerts.filter(a => a.severity === sev).length,
-      color: { critical: '#f43f5e', high: '#f97316', medium: '#f59e0b', low: '#10b981' }[sev],
-    })), [alerts]);
+  const windowAlerts = useMemo(
+    () => alerts.filter((a) => { const t = alertTime(a); return t != null && t >= from && t <= to; }),
+    [alerts, from, to],
+  );
 
-  const radarData = useMemo(() => [
-    { subject: 'Temperature', zScore: Math.abs(zScores?.temperature || 0) },
-    { subject: 'Humidity', zScore: Math.abs(zScores?.humidity || 0) },
-    { subject: 'Light', zScore: Math.abs(zScores?.light || 0) },
-    { subject: 'Sound', zScore: Math.abs(zScores?.sound || 0) },
-  ], [zScores]);
+  const byCategory = useMemo(() => {
+    const c = Object.fromEntries(EVENT_ORDER.map((k) => [k, 0]));
+    for (const a of windowAlerts) { const k = eventCategory(a); if (k in c) c[k]++; }
+    return c;
+  }, [windowAlerts]);
+  const totalEvents = Object.values(byCategory).reduce((a, b) => a + b, 0);
+
+  const bySensor = useMemo(() => {
+    const c = Object.fromEntries(SENSOR_KEYS.map((k) => [k, { isolated: 0, correlated: 0 }]));
+    for (const a of windowAlerts) {
+      const k = eventCategory(a);
+      if ((k === 'isolated' || k === 'correlated') && c[a.sensor]) c[a.sensor][k]++;
+    }
+    return c;
+  }, [windowAlerts]);
+
+  const reasons = useMemo(() => {
+    const m = new Map();
+    for (const a of windowAlerts) {
+      const k = eventCategory(a);
+      if (k !== 'replay' && k !== 'rejected') continue;
+      const r = rejectionReason(a);
+      m.set(r.code, { ...r, n: (m.get(r.code)?.n || 0) + 1 });
+    }
+    return [...m.values()].sort((a, b) => b.n - a.n);
+  }, [windowAlerts]);
+
+  const stability = useMemo(() => SENSOR_KEYS.map((k) => {
+    const pts = windowed[k];
+    const s = sensorSummary(pts, k);
+    const values = pts.map((p) => p.value);
+    return {
+      k,
+      s,
+      avg: mean(values),
+      spread: stdDev(values),
+      min: values.length ? Math.min(...values) : null,
+      max: values.length ? Math.max(...values) : null,
+      flagged: pts.filter((p) => p.isAnomaly).length,
+      n: pts.length,
+    };
+  }), [windowed]);
+
+  const windowLabel = WINDOWS.find((w) => w.value === count)?.label;
 
   return (
-    <div className="space-y-8 pb-10">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 pb-6">
-        <div>
-          <h1 className="text-3xl font-black text-slate-800 tracking-tight">Advanced Analytics & Topology</h1>
-          <p className="text-sm font-medium text-slate-500 mt-1">Deep-dive technical view of subsystem correlations and attack traces</p>
-        </div>
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-white/50 border border-slate-200 shadow-sm">
-          {TIME_WINDOWS.map((w, i) => (
-            <button key={w.label} onClick={() => setWindowIdx(i)}
-              className="px-3 py-1.5 rounded-md text-xs font-bold transition-all"
-              style={{ 
-                background: windowIdx === i ? '#4f46e5' : 'transparent', 
-                color: windowIdx === i ? '#ffffff' : '#64748b', 
-                boxShadow: windowIdx === i ? '0 2px 4px rgba(79,70,229,0.2)' : 'none' 
-              }}>
-              {w.label}
-            </button>
-          ))}
-        </div>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        title="Analytics"
+        description="How the sensors relate to each other, what kinds of events occurred and how healthy the packet stream is."
+        actions={<Segmented label="Time window" value={count} onChange={setCount} options={WINDOWS} />}
+      />
 
-      {/* Row 1: Heatmap & Radar Chart */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        <CorrelationHeatmap />
-        
-        <div className="bg-white/60 backdrop-blur-xl border border-slate-200 shadow-lg shadow-slate-200/50 rounded-2xl p-6">
-          <div className="flex items-center gap-2 mb-6 border-b border-slate-200/60 pb-3">
-            <Target size={18} className="text-indigo-600" />
-            <span className="text-lg font-extrabold text-slate-800">Divergence Radar</span>
-            <span className="text-xs font-semibold text-slate-400 ml-2">Absolute Z-Score deviation</span>
-          </div>
-          <ResponsiveContainer width="100%" height={280}>
-            <RadarChart cx="50%" cy="50%" outerRadius="70%" data={radarData}>
-              <PolarGrid stroke="#e2e8f0" />
-              <PolarAngleAxis dataKey="subject" tick={{ fill: '#475569', fontSize: 11, fontWeight: 700 }} />
-              <PolarRadiusAxis angle={30} domain={[0, 'auto']} tick={{ fill: '#94a3b8', fontSize: 10 }} />
-              <Tooltip content={<CustomTooltip />} />
-              <Radar name="Z-Score" dataKey="zScore" stroke="#6366f1" strokeWidth={2} fill="rgba(99, 102, 241, 0.2)" fillOpacity={1} />
-            </RadarChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-      {/* Row 2: Multi-sensor overlay */}
-      <div className="bg-white/60 backdrop-blur-xl border border-slate-200 shadow-lg shadow-slate-200/50 rounded-2xl p-6">
-        <div className="flex items-center gap-2 mb-6 border-b border-slate-200/60 pb-3">
-          <TrendingUp size={18} className="text-indigo-600" />
-          <span className="text-lg font-extrabold text-slate-800">Multi-Sensor Time Series</span>
-          <span className="text-xs font-semibold text-slate-400 ml-2">Divergence = spoofing event</span>
-        </div>
-        <ResponsiveContainer width="100%" height={260}>
-          <LineChart data={timeSeries} margin={{ top: 4, right: 8, bottom: 4, left: -20 }}>
-            <CartesianGrid {...gridStyle} vertical={false} />
-            <XAxis dataKey="time" tick={axisStyle} tickLine={false} axisLine={false} interval="preserveStartEnd" />
-            <YAxis tick={axisStyle} tickLine={false} axisLine={false} width={40} />
-            <Tooltip content={<CustomTooltip />} />
-            <Legend wrapperStyle={{ fontSize: 12, fontWeight: 600, color: '#475569', paddingTop: '10px' }} />
-            {Object.entries(SENSOR_COLORS).map(([sensor, color]) => (
-              <Line key={sensor} type="monotone" dataKey={sensor} stroke={color} strokeWidth={2} dot={false} isAnimationActive={false} />
-            ))}
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
-
-      {/* Row 3: Attacks by Type & Threat Breakdown/Timeline */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        
-        {/* Column 1: Attacks by Type */}
-        <div className="bg-white/60 backdrop-blur-xl border border-slate-200 shadow-lg shadow-slate-200/50 rounded-2xl p-6 flex flex-col">
-          <div className="flex items-center gap-2 mb-6 border-b border-slate-200/60 pb-3">
-            <Zap size={18} className="text-rose-500" />
-            <span className="text-lg font-extrabold text-slate-800">Attacks by Type</span>
-          </div>
-          {alertsByType.every(a => a.count === 0)
-            ? <div className="flex-1 flex items-center justify-center text-slate-400 text-sm font-medium">No events yet</div>
-            : <ResponsiveContainer width="100%" height="100%" minHeight={300}>
-                <BarChart data={alertsByType} margin={{ top: 20, right: 8, bottom: 4, left: -20 }}>
-                  <CartesianGrid {...gridStyle} vertical={false} />
-                  <XAxis dataKey="name" tick={{ ...axisStyle, fontSize: 10, fontWeight: 600 }} tickLine={false} axisLine={false} interval={0} />
-                  <YAxis tick={axisStyle} tickLine={false} axisLine={false} allowDecimals={false} />
-                  <Tooltip cursor={{ fill: 'rgba(0,0,0,0.05)' }} content={<CustomTooltip />} />
-                  <Bar dataKey="count" radius={[6, 6, 0, 0]}>
-                    {alertsByType.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-          }
-        </div>
-
-        {/* Column 2: Threat Breakdown & Detection Timeline */}
-        <div className="flex flex-col gap-8">
-          
-          <div className="bg-white/60 backdrop-blur-xl border border-slate-200 shadow-lg shadow-slate-200/50 rounded-2xl p-6">
-            <div className="flex items-center gap-2 mb-6 border-b border-slate-200/60 pb-3">
-              <BarChart2 size={18} className="text-indigo-500" />
-              <span className="text-lg font-extrabold text-slate-800">Threat Level Breakdown</span>
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        <Panel
+          className="xl:col-span-2"
+          title="Cross-sensor correlation"
+          subtitle={`Pearson r over the last ${corr.samples} readings`}
+          info="Correlation measures whether two sensors move together (towards +1), in opposite directions (towards −1) or independently (around 0). Real physical events usually move several sensors at once; spoofing one sensor breaks its usual relationships with the others."
+        >
+          {corr.samples < 5 ? (
+            <EmptyState title="Not enough readings yet">Correlation needs at least five readings in the window.</EmptyState>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-6">
+              <CorrelationMatrix matrix={corr.matrix} />
+              <div>
+                <div className="eyebrow mb-2">Relationships, strongest first</div>
+                <ul className="divide-y divide-line-soft">
+                  {corr.pairs.map(({ a, b, r }) => {
+                    const d = describeCorrelation(r);
+                    return (
+                      <li key={`${a}-${b}`} className="py-2 flex items-start gap-3">
+                        <span className="font-mono text-xs num text-ink w-12 shrink-0 pt-0.5">{r == null ? 'n/a' : r.toFixed(2)}</span>
+                        <div className="min-w-0">
+                          <div className="text-xs text-ink font-medium">{SENSORS[a].label} × {SENSORS[b].label}</div>
+                          <div className="text-xs text-ink-3">{d.sentence}</div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             </div>
-            <div className="space-y-4">
-              {alertsBySeverity.map(({ severity, count, color }) => {
-                const pct = Math.round((count / (alerts.length || 1)) * 100);
-                return (
-                  <div key={severity}>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="text-xs font-bold" style={{ color }}>{severity}</span>
-                      <span className="text-xs font-bold text-slate-500">{count} ({pct}%)</span>
-                    </div>
-                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden border border-slate-200 shadow-inner">
-                      <motion.div className="h-full rounded-full" style={{ background: color }}
-                        initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.6, ease: 'easeOut' }} />
-                    </div>
+          )}
+        </Panel>
+
+        <Panel
+          title="Event breakdown"
+          subtitle={`${totalEvents} event${totalEvents === 1 ? '' : 's'} in the last ${windowLabel}`}
+          info="Every alert falls into one of four kinds. The first two come from the physical readings; the last two are packets the backend refused."
+        >
+          <ul className="space-y-4">
+            {EVENT_ORDER.map((k) => {
+              const cat = EVENT_CATEGORIES[k];
+              const n = byCategory[k];
+              const pct = totalEvents ? n / totalEvents : 0;
+              return (
+                <li key={k}>
+                  <div className="flex items-center justify-between text-xs mb-1.5">
+                    <span className="flex items-center gap-2 text-ink font-medium">
+                      <span className={`w-2 h-2 rounded-full ${toneClasses(cat.tone).dot}`} />
+                      {cat.label}
+                    </span>
+                    <span className="num text-ink-2"><span className="text-ink font-semibold">{n}</span> · {Math.round(pct * 100)}%</span>
                   </div>
+                  <div className="h-1.5 rounded-full bg-line-soft overflow-hidden">
+                    <div className={`h-full rounded-full ${toneClasses(cat.tone).dot}`} style={{ width: `${pct * 100}%` }} />
+                  </div>
+                  <p className="text-2xs text-ink-3 mt-1.5 leading-relaxed">{cat.explain}</p>
+                </li>
+              );
+            })}
+          </ul>
+        </Panel>
+      </div>
+
+      <Panel
+        title="Event timeline"
+        subtitle={`When each kind of event happened · last ${windowLabel}`}
+        info="Each dot is one alert, placed at the time it was raised. Clusters show bursts of activity; a steady row of rejected packets suggests an automated attacker."
+      >
+        <EventTimeline alerts={alerts} from={from} to={to} />
+      </Panel>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        <Panel
+          className="xl:col-span-2"
+          title="Packet stream"
+          subtitle="Seconds between consecutive accepted packets"
+          info="The ESP32 publishes every 2 seconds. Spikes mean packets were lost or the node was busy reconnecting; a flat line at 2 s is a healthy link."
+        >
+          {!health ? (
+            <EmptyState title="Waiting for packets" />
+          ) : (
+            <>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+                <Stat label="Delivery" value={`${(health.delivery * 100).toFixed(1)}%`} sub={`${health.received} of ${health.expected}`} />
+                <Stat label="Median interval" value={health.medianInterval?.toFixed(2)} unit="s" sub="expected 2.00 s" />
+                <Stat label="Jitter" value={health.jitter.toFixed(2)} unit="s" sub="spread of intervals" />
+                <Stat label="Longest gap" value={health.longestGap?.toFixed(1)} unit="s" sub={`${health.gapCount} gap${health.gapCount === 1 ? '' : 's'} over 5 s`} />
+              </div>
+              <IntervalChart intervals={health.intervals} />
+            </>
+          )}
+        </Panel>
+
+        <Panel
+          title="Why packets were refused"
+          subtitle={`Rejections in the last ${windowLabel}`}
+          info="Every packet is checked in order: size and format, sensor values, HMAC signature, timestamp freshness, then nonce reuse. The first failed check is recorded."
+          flush
+        >
+          {reasons.length === 0 ? (
+            <EmptyState title="No rejected packets">Every packet in this window passed validation.</EmptyState>
+          ) : (
+            <ul className="divide-y divide-line-soft">
+              {reasons.map((r) => (
+                <li key={r.code} className="px-4 py-3 flex items-start gap-3">
+                  <span className="text-lg font-semibold num text-ink w-8 shrink-0 leading-none pt-0.5">{r.n}</span>
+                  <div className="min-w-0">
+                    <div className="text-xs text-ink">{r.text}</div>
+                    <div className="text-2xs font-mono text-ink-3 mt-0.5">{r.code}</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      </div>
+
+      <Panel
+        title="Sensor stability"
+        subtitle={`Behaviour of each sensor over the last ${windowLabel}`}
+        info="Spread is the standard deviation across the whole window. Noise is the short-term wobble over the last minute. Alerts by kind show whether a sensor tends to jump alone or together with the others."
+        flush
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs whitespace-nowrap">
+            <thead>
+              <tr className="text-left text-ink-3 border-b border-line-soft">
+                {['Sensor', 'Average', 'Spread (1σ)', 'Min – max', 'Trend', 'Flagged', 'Isolated', 'Multi-sensor'].map((h, i) => (
+                  <th key={h} className={`font-medium px-4 py-2.5 ${i > 0 ? 'text-right' : ''}`}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {stability.map(({ k, s, avg, spread, min, max, flagged, n }) => {
+                const Icon = TREND_ICON[s?.trend.dir || 'steady'];
+                return (
+                  <tr key={k} className="border-b border-line-soft last:border-0">
+                    <td className="px-4 py-2.5">
+                      <span className="flex items-center gap-2 text-ink font-medium">
+                        <span className="w-2.5 h-2.5 rounded-sm" style={{ background: theme.series[k] }} />
+                        {SENSORS[k].label}
+                        <span className="text-ink-3 font-normal">{SENSORS[k].unit}</span>
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono num">{formatValue(k, avg)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono num">±{n ? spread.toFixed(SENSORS[k].decimals + 1) : '—'}</td>
+                    <td className="px-4 py-2.5 text-right font-mono num">{formatValue(k, min)} – {formatValue(k, max)}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      <span className="inline-flex items-center gap-1 text-ink-2">
+                        <Icon size={12} />{s ? `${s.trend.label} ${formatDelta(k, s.slopePerMin)}/min` : '—'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono num">{flagged} <span className="text-ink-3">/ {n}</span></td>
+                    <td className="px-4 py-2.5 text-right font-mono num">{bySensor[k].isolated}</td>
+                    <td className="px-4 py-2.5 text-right font-mono num">{bySensor[k].correlated}</td>
+                  </tr>
                 );
               })}
-            </div>
-          </div>
-
-          <div className="bg-white/60 backdrop-blur-xl border border-slate-200 shadow-lg shadow-slate-200/50 rounded-2xl p-6 flex-1">
-            <div className="flex items-center gap-2 mb-6 border-b border-slate-200/60 pb-3">
-              <Clock size={18} className="text-amber-500" />
-              <span className="text-lg font-extrabold text-slate-800">Detection Timeline</span>
-            </div>
-            <ResponsiveContainer width="100%" height={140}>
-              <AreaChart data={timeSeries} margin={{ top: 5, right: 0, bottom: 0, left: -26 }}>
-                <defs>
-                  <linearGradient id="anomaly-fill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#f43f5e" stopOpacity={0.6} />
-                    <stop offset="100%" stopColor="#f43f5e" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid {...gridStyle} vertical={false} />
-                <XAxis dataKey="time" tick={{ ...axisStyle, fontSize: 9 }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
-                <YAxis tick={{ ...axisStyle, fontSize: 9 }} tickLine={false} axisLine={false} domain={[0, 100]} width={40} />
-                <Tooltip content={<CustomTooltip />} />
-                <Area type="step" dataKey="anomaly" stroke="#f43f5e" strokeWidth={2} fill="url(#anomaly-fill)" dot={false} isAnimationActive={false} />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-
+            </tbody>
+          </table>
         </div>
-      </div>
+      </Panel>
     </div>
   );
 }

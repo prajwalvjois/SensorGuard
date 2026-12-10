@@ -1,23 +1,19 @@
-import { Outlet } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
 import PacketWarning from './PacketWarning';
 
 export default function Layout() {
+  const { pathname } = useLocation();
   return (
-    <div className="min-h-screen relative overflow-x-hidden">
+    <div className="min-h-screen">
       <Sidebar />
       <Header />
       <PacketWarning />
-
-      <main className="min-h-screen ml-64 pt-32 p-8 relative z-10 pb-10 bg-transparent">
-        <motion.div
-          className="page-enter max-w-[1400px] mx-auto w-full text-slate-800"
-          key="layout-content"
-        >
+      <main className="ml-56 pt-14 min-h-screen">
+        <div key={pathname} className="max-w-[1480px] mx-auto px-6 py-6">
           <Outlet />
-        </motion.div>
+        </div>
       </main>
     </div>
   );

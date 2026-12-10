@@ -1,20 +1,39 @@
 import { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Shield, Eye, EyeOff, Wifi, AlertCircle, Lock, AtSign } from 'lucide-react';
+import { Eye, EyeOff, AlertCircle, ShieldCheck, Fingerprint, Activity, Radio, Check } from 'lucide-react';
 import { authAPI } from '../utils/api';
 import useStore from '../store/useStore';
-import NetworkField from '../components/auth/NetworkField';
 
 const DEFAULT_EMAIL = 'admin@sensorguard.io';
-const DEFAULT_PASS  = 'Guard@2025';
+const DEFAULT_PASS = 'Guard@2025';
+
+const features = [
+  { icon: Fingerprint, title: 'Signed at the source', text: 'Every packet carries an HMAC-SHA256 signature, a fresh timestamp and a one-time nonce.' },
+  { icon: Activity, title: 'Physics-aware detection', text: 'Readings are scored against a rolling baseline only after they leave a physical quiet zone.' },
+  { icon: Radio, title: 'Closed loop', text: 'A confirmed anomaly sounds the buzzer on the ESP32 within one sampling cycle.' },
+];
+
+// Faint grid of a sensor trace, drawn once — decorative only.
+function Trace() {
+  const pts = Array.from({ length: 48 }, (_, i) => {
+    const y = 60 + Math.sin(i / 3) * 8 + Math.sin(i / 1.3) * 3 + (i === 31 ? -38 : 0);
+    return `${i * 12},${y.toFixed(1)}`;
+  }).join(' ');
+  return (
+    <svg viewBox="0 0 564 120" className="w-full h-24" aria-hidden="true">
+      {[20, 50, 80, 110].map((y) => <line key={y} x1="0" x2="564" y1={y} y2={y} stroke="rgb(var(--line))" strokeDasharray="2 6" />)}
+      <polyline points={pts} fill="none" stroke="rgb(var(--accent))" strokeWidth="1.5" strokeOpacity="0.8" />
+      <circle cx={31 * 12} cy={60 + Math.sin(31 / 3) * 8 + Math.sin(31 / 1.3) * 3 - 38} r="4" fill="#dc3c3d" stroke="rgb(var(--surface))" strokeWidth="2" />
+    </svg>
+  );
+}
 
 export default function Login() {
   const { setAuth } = useStore();
-  const [form, setForm]       = useState({ email: DEFAULT_EMAIL, password: DEFAULT_PASS });
+  const [form, setForm] = useState({ email: DEFAULT_EMAIL, password: DEFAULT_PASS });
   const [showPass, setShowPass] = useState(false);
-  const [loading, setLoading]   = useState(false);
-  const [error, setError]       = useState('');
-  const [phase, setPhase]       = useState('idle'); // 'idle' | 'connecting' | 'authenticated'
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [phase, setPhase] = useState('idle'); // 'idle' | 'connecting' | 'authenticated'
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -28,8 +47,7 @@ export default function Login() {
         setPhase('authenticated');
         localStorage.setItem('sg_token', data.token);
         localStorage.setItem('sg_user', JSON.stringify(data.user));
-        // Small delay for the "authenticated" animation
-        setTimeout(() => setAuth(data.user, data.token), 800);
+        setTimeout(() => setAuth(data.user, data.token), 500);
       }
     } catch (err) {
       const msg = err.response?.data?.error?.message || 'Authentication failed. Check credentials.';
@@ -40,179 +58,122 @@ export default function Login() {
   };
 
   return (
-    <div className="relative min-h-screen flex items-center justify-center overflow-hidden bg-gradient-to-br from-indigo-50 via-white to-slate-50">
-      {/* Three.js network background */}
-      <NetworkField threatLevel={error ? 0.4 : 0} />
-
-      {/* Gradient overlays */}
-      <div className="absolute inset-0 bg-white/20 pointer-events-none" style={{ zIndex: 1 }} />
-      <div className="absolute bottom-0 inset-x-0 h-1/2 bg-gradient-to-t from-white to-transparent pointer-events-none" style={{ zIndex: 1 }} />
-
-      {/* Login card */}
-      <motion.div
-        className="relative z-10 w-full max-w-md mx-4 mt-12"
-        initial={{ opacity: 0, y: 24 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-      >
-        {/* Header */}
-        <div className="text-center mb-10">
-          <motion.div
-            className="inline-flex items-center justify-center w-20 h-20 rounded-3xl mb-6 bg-white shadow-xl shadow-indigo-200/50 border border-white/80"
-            animate={phase === 'authenticated' ? {
-              background: ['#ffffff', '#ecfdf5'],
-              borderColor: ['rgba(255,255,255,0.8)', 'rgba(52,211,153,0.4)'],
-              boxShadow: ['0 20px 25px -5px rgba(199,210,254,0.5)', '0 20px 25px -5px rgba(167,243,208,0.5)']
-            } : {}}
-          >
-            <Shield
-              size={36}
-              className={phase === 'authenticated' ? 'text-emerald-500' : 'text-indigo-600'}
-              strokeWidth={2}
-            />
-          </motion.div>
-
-          <h1 className="text-4xl font-black text-slate-800 mb-2 tracking-tight">
-            SensorGuard
-          </h1>
-          <p className="text-slate-500 font-medium text-lg">
-            IoT Intrusion Detection Platform
-          </p>
-
-          {/* System status row */}
-          <div className="flex items-center justify-center gap-4 mt-6 bg-white/60 p-2 rounded-xl border border-white/80 shadow-sm w-max mx-auto">
-            <div className="flex items-center gap-2 px-3">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" />
-              <span className="text-xs text-slate-600 font-bold uppercase tracking-wider">
-                ESP32 Telemetry
-              </span>
-            </div>
-            <div className="w-px h-4 bg-slate-300" />
-            <div className="flex items-center gap-2 px-3">
-              <Wifi size={14} className="text-indigo-500" />
-              <span className="text-xs text-slate-600 font-bold uppercase tracking-wider">
-                HMAC-SHA256
-              </span>
-            </div>
+    <div className="min-h-screen grid lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] bg-bg">
+      {/* Brand panel */}
+      <div className="hidden lg:flex flex-col justify-between p-12 border-r border-line-soft bg-surface">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-md bg-accent/15 flex items-center justify-center">
+            <ShieldCheck size={18} className="text-accent" strokeWidth={2.25} />
           </div>
+          <span className="text-[15px] font-semibold tracking-tight">SensorGuard</span>
         </div>
 
-        {/* Form card */}
-        <div
-          className="bg-white/70 backdrop-blur-2xl border border-white p-8 rounded-[2rem] shadow-2xl shadow-indigo-100/50"
-        >
-          <AnimatePresence mode="wait">
-            {phase === 'authenticated' ? (
-              <motion.div
-                key="success"
-                className="flex flex-col items-center py-6 gap-3"
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-              >
-                <div className="text-5xl text-emerald-500 font-bold mb-2">✓</div>
-                <p className="text-xl font-bold text-emerald-600">Access Granted</p>
-                <p className="text-sm text-slate-500 font-medium">Initialising secure session...</p>
-              </motion.div>
-            ) : (
-              <motion.form
-                key="form"
-                onSubmit={handleSubmit}
-                initial={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="space-y-6"
-              >
-                {/* Email field */}
-                <div className="space-y-2">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-widest px-1 block">Operator ID</label>
-                  <div className="relative">
-                    <AtSign
-                      size={18}
-                      className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-                    />
-                    <input
-                      type="email"
-                      required
-                      value={form.email}
-                      onChange={(e) => setForm({ ...form, email: e.target.value })}
-                      className="w-full bg-white/50 border border-slate-300 text-slate-800 focus:ring-2 focus:ring-indigo-500 rounded-xl py-3 pr-4 pl-11 outline-none transition-all placeholder-slate-400 font-medium"
-                      placeholder="operator@sensorguard.io"
-                      autoComplete="email"
-                    />
-                  </div>
+        <div className="max-w-lg">
+          <div className="eyebrow mb-3">Sensor integrity monitor</div>
+          <h1 className="text-3xl font-semibold tracking-tight leading-tight text-ink">
+            Know that every reading is real — and when it isn’t.
+          </h1>
+          <p className="text-[14px] text-ink-2 mt-3 leading-relaxed">
+            Live telemetry from an ESP32 node, verified packet by packet and checked for physical tampering.
+          </p>
+          <div className="mt-8 panel p-4 bg-raised">
+            <Trace />
+          </div>
+          <ul className="mt-8 space-y-5">
+            {features.map(({ icon: Icon, title, text }) => (
+              <li key={title} className="flex gap-3">
+                <div className="w-8 h-8 rounded-md border border-line bg-raised flex items-center justify-center shrink-0">
+                  <Icon size={15} className="text-ink-2" />
                 </div>
+                <div>
+                  <div className="text-[13px] font-medium text-ink">{title}</div>
+                  <div className="text-xs text-ink-3 mt-0.5 leading-relaxed">{text}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
 
-                {/* Password field */}
-                <div className="space-y-2">
-                  <label className="text-xs font-bold text-slate-500 uppercase tracking-widest px-1 block">Access Key</label>
-                  <div className="relative">
-                    <Lock
-                      size={18}
-                      className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-                    />
+        <p className="text-2xs text-ink-3">IDEA Lab project · RV College of Engineering · 2025–26</p>
+      </div>
+
+      {/* Form */}
+      <div className="flex items-center justify-center p-6">
+        <div className="w-full max-w-sm">
+          <div className="lg:hidden flex items-center gap-2.5 mb-8">
+            <ShieldCheck size={20} className="text-accent" />
+            <span className="text-[15px] font-semibold">SensorGuard</span>
+          </div>
+
+          {phase === 'authenticated' ? (
+            <div className="panel p-8 flex flex-col items-center text-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-status-good/15 flex items-center justify-center">
+                <Check size={20} className="text-status-good" />
+              </div>
+              <p className="text-[15px] font-semibold">Signed in</p>
+              <p className="text-xs text-ink-3">Opening the live session…</p>
+            </div>
+          ) : (
+            <>
+              <h2 className="text-xl font-semibold tracking-tight">Sign in</h2>
+              <p className="text-[13px] text-ink-2 mt-1 mb-6">Use your operator account to open the monitor.</p>
+
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <label className="block">
+                  <span className="text-xs font-medium text-ink-2">Email</span>
+                  <input
+                    type="email"
+                    required
+                    value={form.email}
+                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    className="input mt-1.5 h-10"
+                    placeholder="operator@sensorguard.io"
+                    autoComplete="email"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-medium text-ink-2">Password</span>
+                  <div className="relative mt-1.5">
                     <input
                       type={showPass ? 'text' : 'password'}
                       required
                       value={form.password}
                       onChange={(e) => setForm({ ...form, password: e.target.value })}
-                      className="w-full bg-white/50 border border-slate-300 text-slate-800 focus:ring-2 focus:ring-indigo-500 rounded-xl py-3 pr-12 pl-11 outline-none transition-all placeholder-slate-400 font-medium"
-                      placeholder="••••••••"
+                      className="input h-10 pr-10"
                       autoComplete="current-password"
                     />
                     <button
                       type="button"
-                      className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors p-1"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 btn-ghost h-7 w-7 px-0"
                       onClick={() => setShowPass(!showPass)}
+                      aria-label={showPass ? 'Hide password' : 'Show password'}
                     >
-                      {showPass ? <EyeOff size={18} /> : <Eye size={18} />}
+                      {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
                     </button>
                   </div>
-                </div>
+                </label>
 
-                {/* Error */}
-                <AnimatePresence>
-                  {error && (
-                    <motion.div
-                      className="flex items-start gap-2.5 p-4 rounded-xl text-sm bg-rose-50 border border-rose-200 text-rose-700 font-medium"
-                      initial={{ opacity: 0, height: 0, marginBottom: 0 }}
-                      animate={{ opacity: 1, height: 'auto', marginBottom: 16 }}
-                      exit={{ opacity: 0, height: 0, marginBottom: 0 }}
-                    >
-                      <AlertCircle size={18} className="flex-shrink-0 mt-0.5" />
-                      <span>{error}</span>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                {error && (
+                  <div role="alert" className="flex items-start gap-2 rounded-md border border-status-critical/30 bg-status-critical/10 px-3 py-2.5 text-xs text-ink">
+                    <AlertCircle size={14} className="text-status-critical mt-0.5 shrink-0" />
+                    {error}
+                  </div>
+                )}
 
-                {/* Submit */}
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white rounded-xl py-3.5 font-bold shadow-md shadow-indigo-200 hover:shadow-lg transition-all flex items-center justify-center text-base"
-                >
-                  {phase === 'connecting' ? (
-                    <span className="flex items-center gap-3">
-                      <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                      Authenticating...
-                    </span>
-                  ) : (
-                    'Access System'
-                  )}
+                <button type="submit" disabled={loading} className="btn-primary w-full h-10">
+                  {phase === 'connecting' ? 'Signing in…' : 'Sign in'}
                 </button>
+              </form>
 
-                {/* Default credentials hint */}
-                <p className="text-xs text-center text-slate-500 mt-6 font-medium">
-                  Default: <span className="font-bold text-slate-700">admin@sensorguard.io</span> / <span className="font-bold text-slate-700">Guard@2025</span>
-                </p>
-              </motion.form>
-            )}
-          </AnimatePresence>
+              <p className="text-xs text-ink-3 mt-6 leading-relaxed">
+                Local default: <span className="font-mono text-ink-2">{DEFAULT_EMAIL}</span> /{' '}
+                <span className="font-mono text-ink-2">{DEFAULT_PASS}</span>
+              </p>
+            </>
+          )}
         </div>
-
-        {/* Footer */}
-        <p className="text-center text-xs text-slate-500 mt-8 font-mono font-bold uppercase tracking-widest">
-          SensorGuard v1.0 · IDEA Lab EL Project · AY 2025–26
-        </p>
-      </motion.div>
+      </div>
     </div>
   );
 }

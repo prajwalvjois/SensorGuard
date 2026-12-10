@@ -1,85 +1,101 @@
 import { NavLink, useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import {
-  LayoutDashboard, Activity, AlertTriangle, BarChart2,
-  Settings, Shield, LogOut
-} from 'lucide-react';
-import useStore from '../../store/useStore';
+import { LayoutGrid, Activity, BarChart3, ListFilter, Settings2, LogOut, ShieldCheck } from 'lucide-react';
 import clsx from 'clsx';
+import useStore from '../../store/useStore';
+import { StatusDot } from '../ui/primitives';
 
-const navItems = [
-  { icon: LayoutDashboard, label: 'Dashboard',  path: '/dashboard' },
-  { icon: Activity,        label: 'Sensors',    path: '/sensors' },
-  { icon: AlertTriangle,   label: 'Alerts',     path: '/alerts' },
-  { icon: BarChart2,       label: 'Analytics',  path: '/analytics' },
-  { icon: Settings,        label: 'Settings',   path: '/settings' },
+const groups = [
+  {
+    label: 'Monitor',
+    items: [
+      { icon: LayoutGrid, label: 'Overview', path: '/dashboard' },
+      { icon: Activity, label: 'Sensors', path: '/sensors' },
+      { icon: BarChart3, label: 'Analytics', path: '/analytics' },
+      { icon: ListFilter, label: 'Events', path: '/alerts', badge: true },
+    ],
+  },
+  {
+    label: 'System',
+    items: [{ icon: Settings2, label: 'Settings', path: '/settings' }],
+  },
 ];
 
 export default function Sidebar() {
   const navigate = useNavigate();
-  const { clearAuth, isConnected, unreadCount } = useStore();
-
-  const handleLogout = () => {
-    clearAuth();
-    navigate('/login');
-  };
+  const clearAuth = useStore((s) => s.clearAuth);
+  const unreadCount = useStore((s) => s.unreadCount);
+  const isConnected = useStore((s) => s.isConnected);
+  const user = useStore((s) => s.user);
 
   return (
-    <aside
-      className="fixed left-0 top-0 h-screen bg-white border-r border-slate-200 z-40 w-64 flex flex-col py-6"
-    >
-      {/* Logo */}
-      <div className="flex items-center gap-3 px-6 mb-8 w-full">
-        <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 shadow-sm cursor-pointer">
-          <Shield size={20} className="text-indigo-600" strokeWidth={2} />
+    <aside className="fixed inset-y-0 left-0 z-40 w-56 flex flex-col border-r border-line-soft bg-surface">
+      <div className="h-14 flex items-center gap-2.5 px-4 border-b border-line-soft">
+        <div className="w-7 h-7 rounded-md bg-accent/15 flex items-center justify-center">
+          <ShieldCheck size={16} className="text-accent" strokeWidth={2.25} />
         </div>
-        <span className="font-extrabold text-slate-800 text-lg tracking-tight">SensorGuard</span>
+        <div className="leading-tight">
+          <div className="text-[13px] font-semibold text-ink tracking-tight">SensorGuard</div>
+          <div className="text-2xs text-ink-3">Integrity monitor</div>
+        </div>
       </div>
 
-      {/* Nav items */}
-      <nav className="flex flex-col gap-2 flex-1 w-full px-2">
-        {navItems.map(({ icon: Icon, label, path }) => (
-          <NavLink key={path} to={path} title={label}>
-            {({ isActive }) => (
-              <motion.div
-                className={clsx(
-                  'relative flex items-center gap-3 px-4 py-3 mx-2 rounded-lg transition-colors font-medium text-sm',
-                  isActive
-                    ? 'bg-indigo-50 text-indigo-600 border border-indigo-100 shadow-sm'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-indigo-600'
-                )}
-                whileTap={{ scale: 0.98 }}
-              >
-                <Icon size={18} strokeWidth={isActive ? 2.5 : 2} />
-                <span>{label}</span>
-
-                {label === 'Alerts' && unreadCount > 0 && (
-                  <span className="ml-auto flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-bold bg-rose-500 text-white shadow-sm">
-                    {unreadCount > 99 ? '99+' : unreadCount}
-                  </span>
-                )}
-              </motion.div>
-            )}
-          </NavLink>
+      <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-5" aria-label="Main">
+        {groups.map((g) => (
+          <div key={g.label}>
+            <div className="eyebrow px-2.5 mb-1.5">{g.label}</div>
+            <ul className="space-y-0.5">
+              {g.items.map(({ icon: Icon, label, path, badge }) => (
+                <li key={path}>
+                  <NavLink
+                    to={path}
+                    className={({ isActive }) => clsx(
+                      'relative flex items-center gap-2.5 h-8 px-2.5 rounded-md text-[13px] transition-colors',
+                      isActive ? 'bg-raised text-ink font-medium' : 'text-ink-2 hover:text-ink hover:bg-raised/60',
+                    )}
+                  >
+                    {({ isActive }) => (
+                      <>
+                        {isActive && <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-accent" />}
+                        <Icon size={15} strokeWidth={isActive ? 2.25 : 2} className={isActive ? 'text-accent' : ''} />
+                        <span className="flex-1">{label}</span>
+                        {badge && unreadCount > 0 && (
+                          <span className="min-w-[20px] h-[18px] px-1 rounded-full bg-status-critical/15 text-[11px] font-semibold text-ink num flex items-center justify-center">
+                            {unreadCount > 99 ? '99+' : unreadCount}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </div>
         ))}
       </nav>
 
-      {/* Bottom: connection status + logout */}
-      <div className="flex flex-col gap-4 w-full px-6 mt-4 border-t border-slate-100 pt-6">
-        <div title={isConnected ? 'Connected' : 'Disconnected'} className="flex items-center gap-3 bg-slate-50 px-3 py-2 rounded-lg border border-slate-200">
-          <span className={clsx('block w-2.5 h-2.5 rounded-full', isConnected ? 'bg-emerald-500 shadow-[0_0_6px_#10b981]' : 'bg-rose-500 shadow-[0_0_6px_#f43f5e]')} />
-          <span className="text-xs font-bold text-slate-600">{isConnected ? 'Backend connected' : 'Offline'}</span>
+      <div className="border-t border-line-soft p-3 space-y-2">
+        <div className="flex items-center gap-2 px-1.5 text-xs text-ink-2">
+          <StatusDot tone={isConnected ? 'good' : 'critical'} />
+          {isConnected ? 'Backend connected' : 'Backend offline'}
         </div>
-
-        <motion.button
-          className="flex items-center gap-3 px-3 py-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors text-sm font-medium"
-          whileTap={{ scale: 0.98 }}
-          onClick={handleLogout}
-          title="Sign out"
-        >
-          <LogOut size={18} strokeWidth={2} />
-          <span>Sign out</span>
-        </motion.button>
+        <div className="flex items-center gap-2.5 px-1.5 py-1">
+          <div className="w-7 h-7 rounded-full bg-raised border border-line flex items-center justify-center text-xs font-semibold text-ink-2">
+            {(user?.name || user?.email || 'A')[0].toUpperCase()}
+          </div>
+          <div className="flex-1 min-w-0 leading-tight">
+            <div className="text-xs font-medium text-ink truncate">{user?.name || user?.email?.split('@')[0] || 'Operator'}</div>
+            <div className="text-2xs text-ink-3 capitalize">{user?.role || 'viewer'}</div>
+          </div>
+          <button
+            type="button"
+            className="btn-ghost h-7 px-1.5"
+            title="Sign out"
+            aria-label="Sign out"
+            onClick={() => { clearAuth(); navigate('/login'); }}
+          >
+            <LogOut size={15} />
+          </button>
+        </div>
       </div>
     </aside>
   );

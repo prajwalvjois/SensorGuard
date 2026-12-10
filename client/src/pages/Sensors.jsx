@@ -1,130 +1,134 @@
-import { motion } from 'framer-motion';
-import { Thermometer, Droplets, Sun, Volume2, Wifi, Cpu, Shield } from 'lucide-react';
-import { AreaChart, Area, ResponsiveContainer, Tooltip } from 'recharts';
+import { useMemo } from 'react';
 import { format } from 'date-fns';
+import { Cpu } from 'lucide-react';
 import useStore from '../store/useStore';
 import { useTelemetryStatus } from '../hooks/useTelemetryStatus';
+import { SENSORS, SENSOR_KEYS, formatValue, formatDelta, BASELINE_WINDOW } from '../lib/sensors';
+import { sensorSummary, dewPoint, streamHealth } from '../lib/analysis';
+import { useChartTheme } from '../lib/theme';
+import { Panel, PageHeader, StatusPill, InfoHint, Stat } from '../components/ui/primitives';
+import SensorTrendChart from '../components/charts/SensorTrendChart';
 
-const META = {
-  temperature: { icon: Thermometer, label: 'Temperature', unit: '°C',  color: '#ff6b35', model: 'DHT22',       pin: 'GPIO15',  range: '-40–80°C',    accuracy: '±0.5°C' },
-  humidity:    { icon: Droplets,    label: 'Humidity',    unit: '%',    color: '#22d9f5', model: 'DHT22',       pin: 'GPIO15',  range: '0–100%',      accuracy: '±2%'    },
-  light:       { icon: Sun,         label: 'Light',       unit: 'ADC',  color: '#ffd60a', model: 'LDR GL5516', pin: 'GPIO34',   range: '0–4095 counts', accuracy: 'Uncalibrated'    },
-  sound:       { icon: Volume2,     label: 'Sound',       unit: 'ADC',   color: '#bf5af2', model: 'KY-038',     pin: 'GPIO35', range: '0–4095 counts', accuracy: 'Uncalibrated'  },
-};
+function Row({ label, value, info }) {
+  return (
+    <div className="flex items-center justify-between gap-3 py-1.5 border-b border-line-soft last:border-0">
+      <dt className="text-xs text-ink-2 flex items-center gap-1">{label}{info && <InfoHint text={info} />}</dt>
+      <dd className="text-xs font-mono num text-ink text-right">{value}</dd>
+    </div>
+  );
+}
 
-const CustomTip = ({ active, payload }) => {
-  if (!active || !payload?.length) return null;
-  return <div className="px-2 py-1 rounded text-xs font-mono bg-white shadow-md border border-slate-200 text-slate-800">{payload[0]?.value?.toFixed(2)}</div>;
-};
-
-function SensorCard({ sensor }) {
-  const m = META[sensor];
-  const I = m.icon;
-  const { latestReading, sensorHistory, zScores, hmacStatus } = useStore();
-  const value   = latestReading?.sensors?.[sensor]?.value;
-  const isSpoofed = latestReading?.analysis?.spoofResults?.[sensor]?.isSpoofing === true;
-  const isAnom  = latestReading?.analysis?.isAnomaly?.[sensor];
-  const z       = zScores[sensor] || 0;
-  const hist    = (sensorHistory[sensor] || []).slice(-80);
-  const statusC = isSpoofed ? 'text-rose-700' : isAnom ? 'text-amber-700' : 'text-emerald-700';
-  const statusBg = isSpoofed ? 'bg-rose-100' : isAnom ? 'bg-amber-100' : 'bg-emerald-100';
-  const statusBorder = isSpoofed ? 'border-rose-200' : isAnom ? 'border-amber-200' : 'border-emerald-200';
-  const statusL = isSpoofed ? 'SPOOFING' : isAnom ? 'ANOMALY' : value == null ? 'WAITING' : 'NOMINAL';
+function SensorPanel({ sensor, points, analysis }) {
+  const meta = SENSORS[sensor];
+  const theme = useChartTheme();
+  const s = useMemo(() => sensorSummary(points, sensor), [points, sensor]);
+  const flagged = Boolean(analysis?.isAnomaly?.[sensor]);
+  const isolated = analysis?.spoofResults?.[sensor]?.isSpoofing === true;
+  const tone = !s ? 'info' : flagged ? (isolated ? 'serious' : 'warn') : s.headroomUsed >= 0.75 ? 'warn' : 'good';
+  const status = !s ? 'Waiting' : flagged ? (isolated ? 'Isolated jump' : 'Flagged') : s.headroomUsed >= 0.75 ? 'Near limit' : 'Normal';
+  const Icon = meta.icon;
+  const rate = s ? `${formatDelta(sensor, s.slopePerMin)} ${meta.unit}/min` : '—';
 
   return (
-    <motion.div className="bg-white/60 backdrop-blur-xl border border-white/80 shadow-lg shadow-slate-200/50 rounded-2xl overflow-hidden"
-      animate={isSpoofed ? { borderColor:['rgba(255,255,255,0.8)','rgba(244,63,94,0.4)','rgba(255,255,255,0.8)'] } : {}}
-      transition={isSpoofed ? { duration:1.5, repeat:Infinity } : {}}
-      style={isSpoofed ? { boxShadow:'0 0 24px rgba(244,63,94,0.15)' } : {}}>
-      <div className="h-1 shadow-sm" style={{ background:`linear-gradient(90deg,transparent,${m.color},transparent)` }}/>
-      <div className="p-6">
-        <div className="flex items-start justify-between mb-5">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-white shadow-sm border border-slate-100">
-              <I size={18} color={m.color} strokeWidth={2}/>
-            </div>
-            <div>
-              <p className="font-extrabold text-slate-800 text-base">{m.label}</p>
-              <p className="text-xs text-slate-500 font-mono font-semibold">{m.model} · {m.pin}</p>
-            </div>
+    <Panel
+      title={
+        <span className="flex items-center gap-2">
+          <span className="w-2.5 h-2.5 rounded-sm" style={{ background: theme.series[sensor] }} />
+          {meta.label}
+        </span>
+      }
+      subtitle={`${meta.hardware} · ${meta.pin}`}
+      actions={<StatusPill tone={tone}>{status}</StatusPill>}
+    >
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_220px] gap-5">
+        <div className="min-w-0">
+          <div className="flex items-baseline gap-2 mb-2">
+            <Icon size={16} className="text-ink-3 self-center" />
+            <span className="text-3xl font-semibold tracking-tight num">{formatValue(sensor, s?.current)}</span>
+            <span className="text-xs text-ink-3">{meta.unit}</span>
           </div>
-          <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-bold border shadow-sm ${statusC} ${statusBg} ${statusBorder}`}>
-            <span className={`w-1.5 h-1.5 rounded-full bg-current opacity-80`} />
-            {statusL}
-          </div>
+          <SensorTrendChart sensor={sensor} points={points} height={200} />
         </div>
-        <div className="flex items-end gap-3 mb-5 border-b border-slate-200/60 pb-5">
-          <span className="font-black leading-none tracking-tight" style={{ fontSize:48, color:m.color }}>
-            {value != null ? value.toFixed(m.unit === 'ADC' ? 0 : 1) : '—'}
-          </span>
-          <span className="text-sm font-bold text-slate-400 mb-2 font-mono">{m.unit}</span>
-          <div className="ml-auto text-right mb-1">
-            <p className="text-xs text-slate-400 font-bold font-mono">Z-SCORE</p>
-            <p className="text-sm font-black font-mono mt-0.5" style={{ color:z>2.5?'#f59e0b':'#4f46e5' }}>{z.toFixed(3)}σ</p>
-          </div>
-        </div>
-        <div className="h-24 -mx-1 mb-5">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={hist.map((p,i)=>({i,value:p.value}))} margin={{ top:2, bottom:2, left:0, right:0 }}>
-              <defs>
-                <linearGradient id={`g-${sensor}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={m.color} stopOpacity={0.25}/>
-                  <stop offset="100%" stopColor={m.color} stopOpacity={0}/>
-                </linearGradient>
-              </defs>
-              <Area type="monotone" dataKey="value" stroke={m.color} strokeWidth={2} fill={`url(#g-${sensor})`} dot={false} isAnimationActive={false}/>
-              <Tooltip content={<CustomTip/>}/>
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-        <div className="grid grid-cols-2 gap-3 text-xs font-mono mb-4">
-          {[['RANGE',m.range],['ACCURACY',m.accuracy],['MODEL',m.model],['PIN',m.pin]].map(([k,v])=>(
-            <div key={k} className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-100 flex flex-col">
-              <span className="text-slate-400 font-bold tracking-wider mb-1 uppercase">{k}</span>
-              <span className="text-slate-800 font-bold">{v}</span>
-            </div>
-          ))}
-        </div>
-        <div className="flex items-center justify-between pt-4 mt-2 border-t border-slate-200/60">
-          <div className="flex items-center gap-2 text-xs font-mono font-bold">
-            <Shield size={14} className={hmacStatus === 'VALID' ? 'text-emerald-500' : 'text-slate-500'}/>
-            <span className={hmacStatus === 'VALID' ? 'text-emerald-600' : 'text-slate-500'}>HMAC {hmacStatus}</span>
-          </div>
-          <span className="text-xs text-slate-500 font-bold font-mono">{hist.length} readings</span>
-        </div>
+        <dl>
+          <Row label="Baseline" value={formatValue(sensor, s?.baseline, { withUnit: true })}
+            info={`Average of the previous ${BASELINE_WINDOW - 1} readings — the same baseline the backend detector uses.`} />
+          <Row label="Off baseline" value={s ? `${formatDelta(sensor, s.deviation)} ${meta.unit}` : '—'} />
+          <Row label="Quiet zone" value={`±${meta.deadband} ${meta.unit}`}
+            info="Server default deadband. Changes smaller than this never raise an alert, however unusual they are statistically." />
+          <Row label="Zone used" value={s ? `${Math.round(s.headroomUsed * 100)}%` : '—'} />
+          <Row label="Noise (1σ)" value={s ? `±${s.noise.toFixed(meta.decimals + 1)} ${meta.unit}` : '—'}
+            info="Typical reading-to-reading wobble over the last minute. A noisy sensor needs a bigger move before it stands out." />
+          <Row label="Trend" value={s ? `${s.trend.label} · ${rate}` : '—'}
+            info="Straight-line fit over the last minute, ignoring flagged spikes." />
+          <Row label="2-min range" value={s ? `${formatValue(sensor, s.min)} – ${formatValue(sensor, s.max)}` : '—'} />
+          <Row label="Flagged" value={s ? `${s.anomalies} of ${s.samples}` : '—'} />
+        </dl>
       </div>
-    </motion.div>
+      <div className="mt-4 pt-3 border-t border-line-soft grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+        {[['Model', meta.hardware], ['Pin', meta.pin], ['Range', meta.range], ['Accuracy', meta.accuracy]].map(([k, v]) => (
+          <div key={k} className="kv"><dt>{k}</dt><dd className="!text-xs">{v}</dd></div>
+        ))}
+      </div>
+    </Panel>
   );
 }
 
 export default function Sensors() {
-  const { latestReading, tickCount, thresholds } = useStore();
-  const { label, isLive } = useTelemetryStatus();
+  const sensorHistory = useStore((s) => s.sensorHistory);
+  const latestReading = useStore((s) => s.latestReading);
+  const thresholds = useStore((s) => s.thresholds);
+  const tickCount = useStore((s) => s.tickCount);
+  const { label } = useTelemetryStatus();
+  const analysis = latestReading?.analysis;
+
+  const t = latestReading?.sensors?.temperature?.value;
+  const rh = latestReading?.sensors?.humidity?.value;
+  const dp = dewPoint(t, rh);
+  const health = useMemo(() => streamHealth(sensorHistory.temperature), [sensorHistory.temperature]);
+
   return (
-    <div className="space-y-8 pb-10">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 pb-6">
-        <div>
-          <h1 className="text-3xl font-black text-slate-800 tracking-tight">Sensor Array & Diagnostics</h1>
-          <p className="text-sm font-medium text-slate-500 mt-1">ESP32 sensor array · {label}{latestReading&&` · ${format(latestReading.timestamp,'HH:mm:ss')}`}</p>
-        </div>
-        <div className="flex items-center gap-2 bg-white/60 border border-slate-200 shadow-sm px-3 py-1.5 rounded-lg">
-          <Wifi size={14} className={isLive? 'text-emerald-500' : 'text-rose-500'}/>
-          <span className={`text-xs font-bold font-mono uppercase tracking-wider ${isLive? 'text-emerald-600' : 'text-rose-600'}`}>{isLive?'LIVE':'OFFLINE'}</span>
-        </div>
+    <div className="space-y-4">
+      <PageHeader
+        title="Sensors"
+        description={`ESP32 DevKit V1 · ${label}${latestReading ? ` · last sample ${format(latestReading.timestamp, 'HH:mm:ss')}` : ''}`}
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <Panel
+          title="Derived environment"
+          subtitle="Calculated from temperature and humidity"
+          info="Dew point is the temperature at which the air would start to condense. The margin is how far the room is above it — a small margin means condensation on cold surfaces is likely."
+        >
+          <div className="grid grid-cols-2 gap-4">
+            <Stat label="Dew point" value={dp == null ? '—' : dp.toFixed(1)} unit="°C" sub="Magnus formula" />
+            <Stat label="Condensation margin" value={dp == null ? '—' : (t - dp).toFixed(1)} unit="°C"
+              sub={dp == null ? '' : t - dp < 3 ? 'Condensation likely' : 'Comfortable'} />
+          </div>
+        </Panel>
+        <Panel title="Sampling" subtitle="Accepted packets from the node">
+          <div className="grid grid-cols-2 gap-4">
+            <Stat label="Interval" value={health?.medianInterval ? health.medianInterval.toFixed(2) : '—'} unit="s" sub="median · target 2 s" />
+            <Stat label="Accepted" value={tickCount.toLocaleString()} sub="this session" />
+          </div>
+        </Panel>
+        <Panel title="Detector settings" subtitle="Live values from the backend"
+          info="Thresholds can be changed by an admin under Settings. Deadbands are fixed in the server's .env file.">
+          <div className="grid grid-cols-2 gap-4">
+            <Stat label="Alert threshold" value={thresholds ? thresholds.spoof : '—'} unit="σ" sub="z-score to alert" />
+            <Stat label="Baseline window" value={BASELINE_WINDOW} unit="readings" sub="≈ 2 minutes" />
+          </div>
+        </Panel>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {Object.keys(META).map(s => <SensorCard key={s} sensor={s}/>)}
+
+      <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
+        {SENSOR_KEYS.map((k) => (
+          <SensorPanel key={k} sensor={k} points={sensorHistory[k]} analysis={analysis} />
+        ))}
       </div>
-      <div className="bg-white/60 backdrop-blur-xl border border-white/80 shadow-lg shadow-slate-200/50 rounded-2xl p-6">
-        <p className="text-lg font-extrabold text-slate-800 mb-4 flex items-center gap-2 border-b border-slate-200/60 pb-3"><Cpu size={18} className="text-indigo-600"/> System Info</p>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs font-mono">
-          {[['Platform','ESP32 DevKit v1'],['Protocol','MQTT+HMAC-SHA256'],['Algorithm','Cross-corr Δz'],['Window','60 readings'],['Tick Rate','2000 ms'],['Threshold', thresholds ? `${thresholds.spoof}σ` : '—'],['Signing','SHA-256 256-bit'],['Total Ticks',tickCount.toLocaleString()]].map(([k,v])=>(
-            <div key={k} className="px-4 py-3 rounded-xl bg-slate-50 border border-slate-100 flex flex-col">
-              <p className="text-slate-400 font-bold uppercase tracking-wider mb-1">{k}</p>
-              <p className="text-slate-800 font-bold">{v}</p>
-            </div>
-          ))}
-        </div>
+
+      <div className="flex items-center gap-2 text-xs text-ink-3">
+        <Cpu size={13} className="shrink-0" />
+        Light and sound are raw 12-bit ADC counts. They need calibration against reference instruments before they can be read as lux or dB.
       </div>
     </div>
   );
